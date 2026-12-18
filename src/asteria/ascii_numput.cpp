@@ -1,8 +1,10 @@
 // This file is part of Asteria.
 // Copyright (C) 2018-2026 LH_Mouse. All wrongs reserved.
 
-#pragma GCC diagnostic ignored "-Wstring-plus-int"
-#pragma GCC diagnostic ignored "-Wunqualified-std-cast-call"
+#if defined __clang__
+#pragma clang diagnostic ignored "-Wstring-plus-int"
+#pragma clang diagnostic ignored "-Wunqualified-std-cast-call"
+#endif
 #include "ascii_numput.hpp"
 #include "xassert.hpp"
 namespace asteria {

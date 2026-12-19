@@ -1,14 +1,14 @@
 // This file is part of Asteria.
 // Copyright (C) 2018-2026 LH_Mouse. All wrongs reserved.
 
-#ifndef ROCKET_FWD_
-#define ROCKET_FWD_
+#ifndef ASTERIA_ROCKET_FWD_
+#define ASTERIA_ROCKET_FWD_
 
-#if !defined ROCKET_DEBUG && (defined _LIBCPP_DEBUG || defined _GLIBCXX_DEBUG)
-#  define ROCKET_DEBUG   1
+#if !defined ASTERIA_DEBUG && (defined _LIBCPP_DEBUG || defined _GLIBCXX_DEBUG)
+#  define ASTERIA_DEBUG   1
 #endif
 
-#if !defined NDEBUG && !defined ROCKET_DEBUG
+#if !defined NDEBUG && !defined ASTERIA_DEBUG
 #  define NDEBUG  1
 #endif
 
@@ -30,8 +30,8 @@
 #include <limits.h>  // INT_MAX
 #include <string.h>  // stpcpy()
 #include <wchar.h>  // wcpcpy()
-namespace rocket {
-namespace noadl = rocket;
+namespace asteria {
+namespace noadl = asteria;
 
 using ::std::nullptr_t;
 using ::std::max_align_t;
@@ -55,6 +55,9 @@ using ::std::type_info;
 using ::std::nothrow_t;
 using ::std::integer_sequence;
 using ::std::index_sequence;
+using ::std::pair;
+using ::std::exception;
+using ::std::exception_ptr;
 
 using ::std::true_type;
 using ::std::false_type;
@@ -167,54 +170,54 @@ using namespace ::std::chrono;
 using namespace ::std::literals;
 
 // Utility macros
-#define ROCKET_CAR(x, ...)   x
-#define ROCKET_CDR(x, ...)   __VA_ARGS__
-#define ROCKET_CAT2(x,y)     x##y
-#define ROCKET_CAT3(x,y,z)   x##y##z
+#define ASTERIA_CAR(x, ...)   x
+#define ASTERIA_CDR(x, ...)   __VA_ARGS__
+#define ASTERIA_CAT2(x,y)     x##y
+#define ASTERIA_CAT3(x,y,z)   x##y##z
 
-#define ROCKET_STRINGIFY_NX(...)   #__VA_ARGS__
-#define ROCKET_STRINGIFY(...)      ROCKET_STRINGIFY_NX(__VA_ARGS__)
-#define ROCKET_SOURCE_LOCATION     __FILE__ ":" ROCKET_STRINGIFY(__LINE__)
+#define ASTERIA_STRINGIFY_NX(...)   #__VA_ARGS__
+#define ASTERIA_STRINGIFY(...)      ASTERIA_STRINGIFY_NX(__VA_ARGS__)
+#define ASTERIA_SOURCE_LOCATION     __FILE__ ":" ASTERIA_STRINGIFY(__LINE__)
 
 #if defined __clang__
-#  define ROCKET_FORMAT_PRINTF(...)   __attribute__((__format__(__printf__, __VA_ARGS__)))
+#  define ASTERIA_FORMAT_PRINTF(...)   __attribute__((__format__(__printf__, __VA_ARGS__)))
 #else
-#  define ROCKET_FORMAT_PRINTF(...)   __attribute__((__format__(__gnu_printf__, __VA_ARGS__)))
+#  define ASTERIA_FORMAT_PRINTF(...)   __attribute__((__format__(__gnu_printf__, __VA_ARGS__)))
 #endif
 
-#define ROCKET_SELECTANY         __attribute__((__weak__))
-#define ROCKET_SECTION(...)      __attribute__((__section__(__VA_ARGS__)))
-#define ROCKET_NEVER_INLINE      __attribute__((__noinline__))
-#define ROCKET_PURE              __attribute__((__pure__))
-#define ROCKET_CONST             __attribute__((__const__))
-#define ROCKET_ARTIFICIAL        __attribute__((__artificial__, __always_inline__))
-#define ROCKET_FLATTEN           __attribute__((__flatten__))
-#define ROCKET_ALWAYS_INLINE     __attribute__((__always_inline__)) __inline__
-#define ROCKET_COLD              __attribute__((__cold__))
-#define ROCKET_HOT               __attribute__((__hot__))
+#define ASTERIA_SELECTANY         __attribute__((__weak__))
+#define ASTERIA_SECTION(...)      __attribute__((__section__(__VA_ARGS__)))
+#define ASTERIA_NEVER_INLINE      __attribute__((__noinline__))
+#define ASTERIA_PURE              __attribute__((__pure__))
+#define ASTERIA_CONST             __attribute__((__const__))
+#define ASTERIA_ARTIFICIAL        __attribute__((__artificial__, __always_inline__))
+#define ASTERIA_FLATTEN           __attribute__((__flatten__))
+#define ASTERIA_ALWAYS_INLINE     __attribute__((__always_inline__)) __inline__
+#define ASTERIA_COLD              __attribute__((__cold__))
+#define ASTERIA_HOT               __attribute__((__hot__))
 
-#define ROCKET_UNREACHABLE()       __builtin_unreachable()
-#define ROCKET_EXPECT(...)         __builtin_expect(!!(__VA_ARGS__), 1)
-#define ROCKET_UNEXPECT(...)       __builtin_expect(!!(__VA_ARGS__), 0)
-#define ROCKET_CONSTANT_P(...)     __builtin_constant_p(__VA_ARGS__)
-#define ROCKET_FUNCSIG             __PRETTY_FUNCTION__
+#define ASTERIA_UNREACHABLE()       __builtin_unreachable()
+#define ASTERIA_EXPECT(...)         __builtin_expect(!!(__VA_ARGS__), 1)
+#define ASTERIA_UNEXPECT(...)       __builtin_expect(!!(__VA_ARGS__), 0)
+#define ASTERIA_CONSTANT_P(...)     __builtin_constant_p(__VA_ARGS__)
+#define ASTERIA_FUNCSIG             __PRETTY_FUNCTION__
 
-#define ROCKET_UNDEDUCED(...)    typename ::std::enable_if<true, __VA_ARGS__>::type
-#define ROCKET_VOID_T(...)       typename ::std::conditional<true, void, __VA_ARGS__>::type
-#define ROCKET_ENABLE_IF(...)    typename ::std::enable_if<+bool(__VA_ARGS__)>::type* = nullptr
-#define ROCKET_DISABLE_IF(...)   typename ::std::enable_if<!bool(__VA_ARGS__)>::type* = nullptr
+#define ASTERIA_UNDEDUCED(...)    typename ::std::enable_if<true, __VA_ARGS__>::type
+#define ASTERIA_VOID_T(...)       typename ::std::conditional<true, void, __VA_ARGS__>::type
+#define ASTERIA_ENABLE_IF(...)    typename ::std::enable_if<+bool(__VA_ARGS__)>::type* = nullptr
+#define ASTERIA_DISABLE_IF(...)   typename ::std::enable_if<!bool(__VA_ARGS__)>::type* = nullptr
 
-#define ROCKET_VOID_DECLTYPE(...)         ROCKET_VOID_T(decltype(__VA_ARGS__))
-#define ROCKET_ENABLE_IF_HAS_TYPE(...)    ROCKET_VOID_T(__VA_ARGS__)* = nullptr
-#define ROCKET_ENABLE_IF_HAS_VALUE(...)   ROCKET_ENABLE_IF(sizeof(__VA_ARGS__) != 0)
-#define ROCKET_DISABLE_SELF(T, ...)       ROCKET_DISABLE_IF(::std::is_base_of<T,  \
+#define ASTERIA_VOID_DECLTYPE(...)         ASTERIA_VOID_T(decltype(__VA_ARGS__))
+#define ASTERIA_ENABLE_IF_HAS_TYPE(...)    ASTERIA_VOID_T(__VA_ARGS__)* = nullptr
+#define ASTERIA_ENABLE_IF_HAS_VALUE(...)   ASTERIA_ENABLE_IF(sizeof(__VA_ARGS__) != 0)
+#define ASTERIA_DISABLE_SELF(T, ...)       ASTERIA_DISABLE_IF(::std::is_base_of<T,  \
                                               typename ::std::remove_reference<__VA_ARGS__>::type  \
                                                >::value)
 
-#define ROCKET_CONSTEXPR_INLINE   constexpr ROCKET_ALWAYS_INLINE  // https://gcc.gnu.org/PR109464
-#define ROCKET_SET_IF(x, ...)   ((x) && ((void) (*(x) = (__VA_ARGS__)), true))
+#define ASTERIA_CONSTEXPR_INLINE   constexpr ASTERIA_ALWAYS_INLINE  // https://gcc.gnu.org/PR109464
+#define ASTERIA_SET_IF(x, ...)   ((x) && ((void) (*(x) = (__VA_ARGS__)), true))
 
-#define ROCKET_DEFINE_ENUM_OPERATORS(enumT)  \
+#define ASTERIA_DEFINE_ENUM_OPERATORS(enumT)  \
   constexpr  \
   enumT  \
   operator&(enumT lhs, enumT rhs)  \
@@ -324,29 +327,35 @@ template<typename containerT>
 constexpr
 decltype(declval<const containerT&>().size())
 size(const containerT& cont)
-  noexcept(noexcept(cont.size()))
-  { return cont.size();  }
+      noexcept(noexcept(cont.size()))
+  {
+    return cont.size();
+  }
 
 template<typename elementT, size_t countT>
 constexpr
 size_t
-size(const elementT (&)[countT])
-  noexcept
-  { return countT;  }
+size(const elementT (&)[countT]) noexcept
+  {
+    return countT;
+  }
 
 template<typename containerT>
 constexpr
 decltype(static_cast<ptrdiff_t>(declval<const containerT&>().size()))
 ssize(const containerT& cont)
-  noexcept(noexcept(static_cast<ptrdiff_t>(cont.size())))
-  { return static_cast<ptrdiff_t>(cont.size());  }
+      noexcept(noexcept(static_cast<ptrdiff_t>(cont.size())))
+  {
+    return static_cast<ptrdiff_t>(cont.size());
+  }
 
 template<typename elementT, size_t countT>
 constexpr
 ptrdiff_t
-ssize(const elementT (&)[countT])
-  noexcept
-  { return static_cast<ptrdiff_t>(countT);  }
+ssize(const elementT (&)[countT]) noexcept
+  {
+    return static_cast<ptrdiff_t>(countT);
+  }
 
 template<typename valueT, typename withT>
 constexpr
@@ -374,8 +383,10 @@ template<typename typeT>
 inline
 void
 xswap(typeT& lhs, typeT& rhs)  \
-  noexcept(noexcept(swap(lhs, rhs)))
-  { swap(lhs, rhs);  }
+      noexcept(noexcept(swap(lhs, rhs)))
+  {
+    swap(lhs, rhs);
+  }
 
 template<typename firstT, typename secondT, typename... restT>
 struct select_type
@@ -414,7 +425,8 @@ constexpr
 typename select_type<lhsT&&, rhsT&&, restT&&...>::type
 min(lhsT&& lhs, rhsT&& rhs, restT&&... rest)
   {
-    return noadl::min(noadl::min(forward<lhsT>(lhs), forward<rhsT>(rhs)), forward<restT>(rest)...);
+    return noadl::min(noadl::min(forward<lhsT>(lhs), forward<rhsT>(rhs)),
+                      forward<restT>(rest)...);
   }
 
 template<typename lhsT, typename rhsT>
@@ -430,7 +442,8 @@ constexpr
 typename select_type<lhsT&&, rhsT&&, restT&&...>::type
 max(lhsT&& lhs, rhsT&& rhs, restT&&... rest)
   {
-    return noadl::max(noadl::max(forward<lhsT>(lhs), forward<rhsT>(rhs)), forward<restT>(rest)...);
+    return noadl::max(noadl::max(forward<lhsT>(lhs), forward<rhsT>(rhs)),
+                      forward<restT>(rest)...);
   }
 
 template<typename xvT, typename loT, typename upT>
@@ -454,11 +467,10 @@ clamp_cast(xvT&& xv, loT&& lo, upT&& up)
   }
 
 template<typename xvT, typename yvT,
-ROCKET_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
+ASTERIA_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
 constexpr
 typename common_type<xvT, yvT>::type
-addm(xvT x, yvT y, bool* ovr = nullptr)
-  noexcept
+addm(xvT x, yvT y, bool* ovr = nullptr) noexcept
   {
     typename common_type<xvT, yvT>::type r = 0;
     bool of = __builtin_add_overflow(x, y, ::std::addressof(r));
@@ -468,11 +480,10 @@ addm(xvT x, yvT y, bool* ovr = nullptr)
   }
 
 template<typename xvT, typename yvT,
-ROCKET_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
+ASTERIA_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
 constexpr
 typename common_type<xvT, yvT>::type
-subm(xvT x, yvT y, bool* ovr = nullptr)
-  noexcept
+subm(xvT x, yvT y, bool* ovr = nullptr) noexcept
   {
     typename common_type<xvT, yvT>::type r = 0;
     bool of = __builtin_sub_overflow(x, y, ::std::addressof(r));
@@ -482,11 +493,10 @@ subm(xvT x, yvT y, bool* ovr = nullptr)
   }
 
 template<typename xvT, typename yvT,
-ROCKET_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
+ASTERIA_ENABLE_IF(is_integral<xvT>::value && is_integral<yvT>::value)>
 constexpr
 typename common_type<xvT, yvT>::type
-mulm(xvT x, yvT y, bool* ovr = nullptr)
-  noexcept
+mulm(xvT x, yvT y, bool* ovr = nullptr) noexcept
   {
     typename common_type<xvT, yvT>::type r = 0;
     bool of = __builtin_mul_overflow(x, y, ::std::addressof(r));
@@ -496,11 +506,10 @@ mulm(xvT x, yvT y, bool* ovr = nullptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_be(const void* ptr)
-  noexcept
+load_be(const void* ptr) noexcept
   {
     uint16_t temp;
     ::memcpy(&temp, ptr, 2);
@@ -513,11 +522,10 @@ load_be(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_le(const void* ptr)
-  noexcept
+load_le(const void* ptr) noexcept
   {
     uint16_t temp;
     ::memcpy(&temp, ptr, 2);
@@ -530,11 +538,10 @@ load_le(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_be(const void* ptr)
-  noexcept
+load_be(const void* ptr) noexcept
   {
     uint32_t temp;
     ::memcpy(&temp, ptr, 4);
@@ -547,11 +554,10 @@ load_be(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_le(const void* ptr)
-  noexcept
+load_le(const void* ptr) noexcept
   {
     uint32_t temp;
     ::memcpy(&temp, ptr, 4);
@@ -564,11 +570,10 @@ load_le(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_be(const void* ptr)
-  noexcept
+load_be(const void* ptr) noexcept
   {
     uint64_t temp;
     ::memcpy(&temp, ptr, 8);
@@ -581,11 +586,10 @@ load_be(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
+ASTERIA_ALWAYS_INLINE
 valueT
-load_le(const void* ptr)
-  noexcept
+load_le(const void* ptr) noexcept
   {
     uint64_t temp;
     ::memcpy(&temp, ptr, 8);
@@ -598,11 +602,10 @@ load_le(const void* ptr)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
+ASTERIA_ALWAYS_INLINE
 void
-store_be(void* ptr, valueT value)
-  noexcept
+store_be(void* ptr, valueT value) noexcept
   {
     uint16_t temp;
     ::memcpy(&temp, ::std::addressof(value), 2);
@@ -613,11 +616,10 @@ store_be(void* ptr, valueT value)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 2))>
+ASTERIA_ALWAYS_INLINE
 void
-store_le(void* ptr, valueT value)
-  noexcept
+store_le(void* ptr, valueT value) noexcept
   {
     uint16_t temp;
     ::memcpy(&temp, ::std::addressof(value), 2);
@@ -628,11 +630,10 @@ store_le(void* ptr, valueT value)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
+ASTERIA_ALWAYS_INLINE
 void
-store_be(void* ptr, valueT value)
-  noexcept
+store_be(void* ptr, valueT value) noexcept
   {
     uint32_t temp;
     ::memcpy(&temp, ::std::addressof(value), 4);
@@ -643,11 +644,10 @@ store_be(void* ptr, valueT value)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 4))>
+ASTERIA_ALWAYS_INLINE
 void
-store_le(void* ptr, valueT value)
-  noexcept
+store_le(void* ptr, valueT value) noexcept
   {
     uint32_t temp;
     ::memcpy(&temp, ::std::addressof(value), 4);
@@ -658,11 +658,10 @@ store_le(void* ptr, valueT value)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
+ASTERIA_ALWAYS_INLINE
 void
-store_be(void* ptr, valueT value)
-  noexcept
+store_be(void* ptr, valueT value) noexcept
   {
     uint64_t temp;
     ::memcpy(&temp, ::std::addressof(value), 8);
@@ -673,11 +672,10 @@ store_be(void* ptr, valueT value)
   }
 
 template<typename valueT,
-ROCKET_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ENABLE_IF(is_trivially_copyable<valueT>::value && (sizeof(valueT) == 8))>
+ASTERIA_ALWAYS_INLINE
 void
-store_le(void* ptr, valueT value)
-  noexcept
+store_le(void* ptr, valueT value) noexcept
   {
     uint64_t temp;
     ::memcpy(&temp, ::std::addressof(value), 8);
@@ -689,39 +687,45 @@ store_le(void* ptr, valueT value)
 
 constexpr
 uint32_t
-lzcnt32(uint32_t x)
-  noexcept
-  { return (x != 0) ? static_cast<uint32_t>(__builtin_clz(x) & 31) : 32;  }
+lzcnt32(uint32_t x) noexcept
+  {
+    return (x != 0) ? static_cast<uint32_t>(__builtin_clz(x) & 31) : 32;
+  }
 
 constexpr
 uint32_t
-tzcnt32(uint32_t x)
-  noexcept
-  { return (x != 0) ? static_cast<uint32_t>(__builtin_ctz(x) & 31) : 32;  }
+tzcnt32(uint32_t x) noexcept
+  {
+    return (x != 0) ? static_cast<uint32_t>(__builtin_ctz(x) & 31) : 32;
+  }
 
 constexpr
 uint32_t
-popcnt32(uint32_t x)
-  noexcept
-  { return static_cast<uint32_t>(__builtin_popcount(x));  }
+popcnt32(uint32_t x) noexcept
+  {
+    return static_cast<uint32_t>(__builtin_popcount(x));
+  }
 
 constexpr
 uint64_t
-lzcnt64(uint64_t x)
-  noexcept
-  { return (x != 0) ? static_cast<uint64_t>(__builtin_clzll(x) & 63) : 64;  }
+lzcnt64(uint64_t x) noexcept
+  {
+    return (x != 0) ? static_cast<uint64_t>(__builtin_clzll(x) & 63) : 64;
+  }
 
 constexpr
 uint64_t
-tzcnt64(uint64_t x)
-  noexcept
-  { return (x != 0) ? static_cast<uint64_t>(__builtin_ctzll(x) & 63) : 64;  }
+tzcnt64(uint64_t x) noexcept
+  {
+    return (x != 0) ? static_cast<uint64_t>(__builtin_ctzll(x) & 63) : 64;
+  }
 
 constexpr
 uint64_t
-popcnt64(uint64_t x)
-  noexcept
-  { return static_cast<uint64_t>(__builtin_popcountll(x));  }
+popcnt64(uint64_t x) noexcept
+  {
+    return static_cast<uint64_t>(__builtin_popcountll(x));
+  }
 
 template<typename firstT, typename lastT, typename funcT, typename... paramsT>
 void
@@ -760,59 +764,57 @@ struct storage_for
   };
 
 template<typename elementT, typename... paramsT>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ALWAYS_INLINE
 elementT*
 construct(elementT* ptr, paramsT&&... params)
-  noexcept(is_nothrow_constructible<elementT, paramsT&&...>::value)
+      noexcept(is_nothrow_constructible<elementT, paramsT&&...>::value)
   {
-#ifdef ROCKET_DEBUG
-    ::std::memset((void*)ptr, 0xAA, sizeof(elementT));
+#ifdef ASTERIA_DEBUG
+    ::std::memset(static_cast<void*>(ptr), 0xAA, sizeof(elementT));
 #endif
-    return ::new((void*)ptr) elementT(forward<paramsT>(params)...);
+    return ::new(static_cast<void*>(ptr)) elementT(forward<paramsT>(params)...);
   }
 
 template<typename elementT>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ALWAYS_INLINE
 elementT*
 default_construct(elementT* ptr)
-  noexcept(is_nothrow_default_constructible<elementT>::value)
+      noexcept(is_nothrow_default_constructible<elementT>::value)
   {
-#ifdef ROCKET_DEBUG
-    ::std::memset((void*)ptr, 0xBE, sizeof(elementT));
+#ifdef ASTERIA_DEBUG
+    ::std::memset(static_cast<void*>(ptr), 0xBE, sizeof(elementT));
 #endif
-    return ::new((void*)ptr) elementT;
+    return ::new(static_cast<void*>(ptr)) elementT;
   }
 
 template<typename elementT>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ALWAYS_INLINE
 void
-destroy(elementT* ptr)
-  noexcept(is_nothrow_destructible<elementT>::value)
+destroy(elementT* ptr) noexcept(is_nothrow_destructible<elementT>::value)
   {
     // The C++ standard says the lifetime of a trivial object does not end.
     if(is_trivially_destructible<elementT>::value)
       return;
 
     ptr->~elementT();
-#ifdef ROCKET_DEBUG
-    ::std::memset((void*)ptr, 0xD9, sizeof(elementT));
+#ifdef ASTERIA_DEBUG
+    ::std::memset(static_cast<void*>(ptr), 0xD9, sizeof(elementT));
 #endif
   }
 
 template<typename elementT, typename... paramsT>
-ROCKET_ALWAYS_INLINE
+ASTERIA_ALWAYS_INLINE
 elementT*
-reconstruct(elementT* ptr, paramsT&&... params)
-  noexcept
+reconstruct(elementT* ptr, paramsT&&... params) noexcept
   {
     // This has to be noexcept, as there is no way to recover the destroyed
     // object if a new one can't be constructed.
     static_assert(is_nothrow_constructible<elementT, paramsT&&...>::value);
     ptr->~elementT();
-#ifdef ROCKET_DEBUG
-    ::std::memset((void*)ptr, 0xAA, sizeof(elementT));
+#ifdef ASTERIA_DEBUG
+    ::std::memset(static_cast<void*>(ptr), 0xAA, sizeof(elementT));
 #endif
-    return ::new((void*)ptr) elementT(forward<paramsT>(params)...);
+    return ::new(static_cast<void*>(ptr)) elementT(forward<paramsT>(params)...);
   }
 
 struct equal
@@ -820,10 +822,11 @@ struct equal
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() == ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) == forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) == forward<rhsT>(rhs);
+      }
   };
 
 struct unequal
@@ -831,10 +834,11 @@ struct unequal
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() != ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) != forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) != forward<rhsT>(rhs);
+      }
   };
 
 struct less
@@ -842,10 +846,11 @@ struct less
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() < ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) < forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) < forward<rhsT>(rhs);
+      }
   };
 
 struct greater
@@ -853,10 +858,11 @@ struct greater
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() > ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) > forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) > forward<rhsT>(rhs);
+      }
   };
 
 struct less_equal
@@ -864,10 +870,11 @@ struct less_equal
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() <= ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) <= forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) <= forward<rhsT>(rhs);
+      }
   };
 
 struct greater_equal
@@ -875,10 +882,11 @@ struct greater_equal
     template<typename lhsT, typename rhsT>
     constexpr
     bool
-    operator()(lhsT&& lhs, rhsT&& rhs)
-      const
+    operator()(lhsT&& lhs, rhsT&& rhs) const
       noexcept(noexcept(::std::declval<lhsT>() >= ::std::declval<rhsT>()))
-      { return forward<lhsT>(lhs) >= forward<rhsT>(rhs);  }
+      {
+        return forward<lhsT>(lhs) >= forward<rhsT>(rhs);
+      }
   };
 
 template<typename elementT>
@@ -1022,7 +1030,7 @@ bool
 all_of(containerT&& cont, predictorT&& pred)
   {
     for(const auto& elem : cont)
-      if(!(bool) pred(elem))
+      if(!static_cast<bool>(pred(elem)))
         return false;
     return true;
   }
@@ -1033,7 +1041,7 @@ bool
 all_of(initializer_list<elementT> init, predictorT&& pred)
   {
     for(const auto& elem : init)
-      if(!(bool) pred(elem))
+      if(!static_cast<bool>(pred(elem)))
         return false;
     return true;
   }
@@ -1207,18 +1215,16 @@ arent(xvalueT&& xval)
   }
 
 template<typename charT>
-ROCKET_PURE constexpr
+ASTERIA_PURE constexpr
 int
-int_from(charT c)
-  noexcept
+int_from(charT c) noexcept
   {
     return static_cast<int>(c);
   }
 
-ROCKET_PURE constexpr
+ASTERIA_PURE constexpr
 int
-int_from(char c)
-  noexcept
+int_from(char c) noexcept
   {
     return static_cast<unsigned char>(c);
   }
@@ -1266,25 +1272,32 @@ static_or_dynamic_cast(sourceT&& src)
                      forward<sourceT>(src));
   }
 
-ROCKET_ALWAYS_INLINE
+ASTERIA_ALWAYS_INLINE
 uint64_t
-mulh128(uint64_t x, uint64_t y, uint64_t* lo = nullptr)
-  noexcept
+mulh128(uint64_t x, uint64_t y, uint64_t* lo = nullptr) noexcept
   {
-#ifdef __SIZEOF_INT128__
-    __extension__ unsigned __int128 r = (unsigned __int128) x * y;
-    if(lo) *lo = (uint64_t) r;
-    return (uint64_t) (r >> 64);
+#if defined __SIZEOF_INT128__
+    __extension__ unsigned __int128 r = static_cast<unsigned __int128>(x) * y;
+    ASTERIA_SET_IF(lo, static_cast<uint64_t>(r));
+    return static_cast<uint64_t>(r >> 64);
+#elif defined _MSC_VER && defined _M_X64
+    uint64_t xyl, xyh;
+    xyl = _umul128(x, y, &xyh);
+    ASTERIA_SET_IF(lo, xyl);
+    return xyh;
+#elif defined _MSC_VER && defined _WIN64
+    ASTERIA_SET_IF(lo, x * y);
+    return __umulh(x, y);
 #else
     // https://github.com/catid/fp61/blob/master/fp61.h
     constexpr uint64_t M = 0x100000000ULL;
     uint64_t xl = x % M, xh = x / M;
     uint64_t yl = y % M, yh = y / M;
     uint64_t xlyl = xl * yl, xhyl = xh * yl, xlyh = xl * yh, xhyh = xh * yh;
-    if(lo) *lo = xlyl + xhyl / M + xlyh / M;
+    ASTERIA_SET_IF(lo, xlyl + ((xhyl + xlyh) % M) * M);
     return (xlyl / M + xhyl + xlyh % M) / M + xlyh / M + xhyh;
 #endif
   }
 
-}  // namespace rocket
+}  // namespace asteria
 #endif

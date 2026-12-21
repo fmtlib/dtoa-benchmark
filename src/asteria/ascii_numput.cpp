@@ -270,9 +270,9 @@ do_get_small_decimal(const char*& str_out, uint32_t& len_out, uint32_t value)
     len_out = tzcnt32(bytes) / 8U;
   }
 
-inline
+template<uint32_t base>
 void
-do_write_digits_backwards(char* start, char*& wptr, uint64_t value, uint32_t base)
+do_write_digits_backwards(char* start, char*& wptr, uint64_t value)
   {
     if(value != 0) {
       // Pop two digits at a time. `base2` is the weight of two digits.
@@ -1204,7 +1204,7 @@ do_frexp10_8(float value)
       u0r = ::std::exchange(u1r, (s_decimal_multipliers[uidx].mant + UINT32_MAX) >> 32);
       u0sh = ::std::exchange(u1sh, s_decimal_multipliers[uidx].exp2 - 33);
       ASTERIA_ASSERT(mant_diff < 1000);
-    } while ((uidx < 344) && (u1 <= mant_diff));
+    } while((uidx < 344) && (u1 <= mant_diff));
 
     // If there is a multiple of `u1` in the interval, it is unique and has
     // the maximum number of trailing zeroes. Otherwise, round to the largest
@@ -1298,7 +1298,7 @@ do_frexp10_17(double value)
       u0r = ::std::exchange(u1r, s_decimal_multipliers[uidx].mant);
       u0sh = ::std::exchange(u1sh, s_decimal_multipliers[uidx].exp2 - 1);
       ASTERIA_ASSERT(mant_diff < 1000);
-    } while ((uidx < 344) && (u1 <= mant_diff));
+    } while((uidx < 344) && (u1 <= mant_diff));
 
     // If there is a multiple of `u1` in the interval, it is unique and has
     // the maximum number of trailing zeroes. Otherwise, round to the largest
@@ -1355,9 +1355,9 @@ do_is_special_class(const char*& str_out, uint32_t& len_out, const frexp& frx)
     }
   }
 
-inline
+template<uint32_t base, uint64_t divisor>
 void
-do_write_mantissa(char*& wptr, uint64_t mant, uint64_t divisor, uint32_t base, char* rdxpp)
+do_write_mantissa(char*& wptr, uint64_t mant, char* rdxpp)
   {
     if(mant != 0) {
       // Pop two digits at a time. `divisor` is the weight of the highest
@@ -1462,7 +1462,7 @@ put_XP(const volatile void* value) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - 1, wptr, reinterpret_cast<uintptr_t>(value), 16);
+    do_write_digits_backwards<16>(wptr - 1, wptr, reinterpret_cast<uintptr_t>(value));
     ::memcpy(wptr - 4, "..0x", 4);
     wptr -= 2;
 
@@ -1477,7 +1477,7 @@ put_BU(uint64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 64U), wptr, value, 2);
+    do_write_digits_backwards<2>(wptr - min(precision, 64U), wptr, value);
     ::memcpy(wptr - 4, "..0b", 4);
     wptr -= 2;
 
@@ -1492,7 +1492,7 @@ put_XU(uint64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 16U), wptr, value, 16);
+    do_write_digits_backwards<16>(wptr - min(precision, 16U), wptr, value);
     ::memcpy(wptr - 4, "..0x", 4);
     wptr -= 2;
 
@@ -1513,7 +1513,7 @@ put_DU(uint64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 20U), wptr, value, 10);
+    do_write_digits_backwards<10>(wptr - min(precision, 20U), wptr, value);
 
     this->m_data = wptr;
     this->m_size = static_cast<uint32_t>(::std::end(this->m_stor) - 1 - this->m_data);
@@ -1529,7 +1529,7 @@ put_BI(int64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 64U), wptr, abs_value, 2);
+    do_write_digits_backwards<2>(wptr - min(precision, 64U), wptr, abs_value);
     ::memcpy(wptr - 4, ".-0b", 4);
     wptr -= 3;
 
@@ -1547,7 +1547,7 @@ put_XI(int64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 16U), wptr, abs_value, 16);
+    do_write_digits_backwards<16>(wptr - min(precision, 16U), wptr, abs_value);
     ::memcpy(wptr - 4, ".-0x", 4);
     wptr -= 3;
 
@@ -1573,7 +1573,7 @@ put_DI(int64_t value, uint32_t precision) noexcept
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
-    do_write_digits_backwards(wptr - min(precision, 20U), wptr, abs_value, 10);
+    do_write_digits_backwards<10>(wptr - min(precision, 20U), wptr, abs_value);
     wptr[-1] = '-';
     wptr -= 1;
 
@@ -1599,7 +1599,7 @@ put_BF(float value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 2, rdxpp);
+      do_write_mantissa<2, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1607,14 +1607,14 @@ put_BF(float value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 2, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<2, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 2, rdxpp);
+      do_write_mantissa<2, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp);
@@ -1643,7 +1643,7 @@ put_BEF(float value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 0x1p23, 2, rdxpp);
+    do_write_mantissa<2, 0x800000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp);
@@ -1675,7 +1675,7 @@ put_XF(float value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 16, rdxpp);
+      do_write_mantissa<16, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1683,14 +1683,14 @@ put_XF(float value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 16, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<16, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p23, 16, rdxpp);
+      do_write_mantissa<16, 0x800000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp * 4);
@@ -1721,7 +1721,7 @@ put_XEF(float value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 0x1p23, 16, rdxpp);
+    do_write_mantissa<16, 0x800000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp * 4);
@@ -1751,7 +1751,7 @@ put_DF(float value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 1e8, 10, rdxpp);
+      do_write_mantissa<10, 100000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1759,14 +1759,14 @@ put_DF(float value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 1e8, 10, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<10, 100000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 1e8, 10, rdxpp);
+      do_write_mantissa<10, 100000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'e';
       do_write_exponent(wptr, frx.exp);
@@ -1795,7 +1795,7 @@ put_DEF(float value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 1e8, 10, rdxpp);
+    do_write_mantissa<10, 100000000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'e';
     do_write_exponent(wptr, frx.exp);
@@ -1825,7 +1825,7 @@ put_BD(double value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 2, rdxpp);
+      do_write_mantissa<2, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1833,14 +1833,14 @@ put_BD(double value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 2, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<2, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 2, rdxpp);
+      do_write_mantissa<2, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp);
@@ -1869,7 +1869,7 @@ put_BED(double value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 0x1p52, 2, rdxpp);
+    do_write_mantissa<2, 0x10000000000000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp);
@@ -1901,7 +1901,7 @@ put_XD(double value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 16, rdxpp);
+      do_write_mantissa<16, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1909,14 +1909,14 @@ put_XD(double value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 16, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<16, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 0x1p52, 16, rdxpp);
+      do_write_mantissa<16, 0x10000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp * 4);
@@ -1947,7 +1947,7 @@ put_XED(double value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 0x1p52, 16, rdxpp);
+    do_write_mantissa<16, 0x10000000000000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp * 4);
@@ -1977,7 +1977,7 @@ put_DD(double value) noexcept
       // Write the number in plain format. A decimal point will be
       // inserted in the middle.
       char* rdxpp = wptr + frx.exp + 1;
-      do_write_mantissa(wptr, frx.mant, 1e17, 10, rdxpp);
+      do_write_mantissa<10, 100000000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else if((frx.exp >= -4) && (frx.exp < 0)) {
@@ -1985,14 +1985,14 @@ put_DD(double value) noexcept
       // `0.` and zeroes are filled as necessary.
       char* rdxpp = wptr + 1;
       wptr += 2;
-      do_write_mantissa(wptr, 0, 1, 1, rdxpp - frx.exp);
-      do_write_mantissa(wptr, frx.mant, 1e17, 10, rdxpp);
+      do_write_mantissa<1, 1>(wptr, 0, rdxpp - frx.exp);
+      do_write_mantissa<10, 100000000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
     }
     else {
       // Write the number in scientific notation.
       char* rdxpp = wptr + 1;
-      do_write_mantissa(wptr, frx.mant, 1e17, 10, rdxpp);
+      do_write_mantissa<10, 100000000000000000>(wptr, frx.mant, rdxpp);
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'e';
       do_write_exponent(wptr, frx.exp);
@@ -2021,7 +2021,7 @@ put_DED(double value) noexcept
 
     // Write the number in scientific notation.
     char* rdxpp = wptr + 1;
-    do_write_mantissa(wptr, frx.mant, 1e17, 10, rdxpp);
+    do_write_mantissa<10, 100000000000000000>(wptr, frx.mant, rdxpp);
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'e';
     do_write_exponent(wptr, frx.exp);

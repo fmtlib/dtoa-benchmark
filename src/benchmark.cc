@@ -7,13 +7,12 @@
 #include <benchmark/benchmark.h>
 #include <math.h>    // isnan, isinf
 #include <stdint.h>  // uint64_t
-#include <stdio.h>   // snprintf
+#include <stdio.h>   // rename, snprintf
 #include <string.h>  // memcpy, strcmp, strlen
 
 #include <algorithm>  // std::sort, std::shuffle
 #include <cmath>      // std::abs
 #include <exception>
-#include <fstream>
 #include <limits>
 #include <random>  // std::mt19937
 #include <string>
@@ -353,12 +352,15 @@ auto main(int argc, char** argv) -> int {
 
   register_all(per_digit);
 
-  // Google Benchmark requires --benchmark_out=<path> when a custom file
-  // reporter is supplied, even though the reporter writes to its own stream.
+  // Google Benchmark opens --benchmark_out itself, creating the file before
+  // any benchmark runs, and aborts on fatal errors. Write to a temporary file
+  // and rename it on success so a failed run never leaves a truncated
+  // results/*.json for generate-html.py to read.
+  std::string json_tmp = json_out + ".tmp";
   std::vector<char*> extra_argv(argv, argv + argc);
   std::string benchmark_out_arg;
   if (!json_out.empty()) {
-    benchmark_out_arg = "--benchmark_out=" + json_out;
+    benchmark_out_arg = "--benchmark_out=" + json_tmp;
     extra_argv.push_back(benchmark_out_arg.data());
   }
   int extra_argc = static_cast<int>(extra_argv.size());
@@ -376,23 +378,16 @@ auto main(int argc, char** argv) -> int {
     benchmark::AddCustomContext("commit_hash", commit_hash);
 
   pretty_reporter console;
-  std::ofstream json_file;
   benchmark::JSONReporter json_rep;
-  benchmark::BenchmarkReporter* file_reporter = nullptr;
-  if (!json_out.empty()) {
-    json_file.open(json_out);
-    if (!json_file) {
-      fmt::print("error: cannot open '{}' for writing\n", json_out);
-      return 1;
-    }
-    json_rep.SetOutputStream(&json_file);
-    file_reporter = &json_rep;
-  }
-
-  if (file_reporter)
-    benchmark::RunSpecifiedBenchmarks(&console, file_reporter);
-  else
+  if (json_out.empty())
     benchmark::RunSpecifiedBenchmarks(&console);
+  else
+    benchmark::RunSpecifiedBenchmarks(&console, &json_rep);
   benchmark::Shutdown();
+
+  if (!json_out.empty() && rename(json_tmp.c_str(), json_out.c_str()) != 0) {
+    fmt::print("error: cannot rename '{}' to '{}'\n", json_tmp, json_out);
+    return 1;
+  }
   return 0;
 }

@@ -1,12 +1,101 @@
-// This file is part of Asteria.
-// Copyright (C) 2018-2026 LH_Mouse. All wrongs reserved.
+////////////////////////////////////////////////////////////////////////////
+// Adpators for dtor-benchmark
 
 #if defined __clang__
 #pragma clang diagnostic ignored "-Wstring-plus-int"
 #pragma clang diagnostic ignored "-Wunqualified-std-cast-call"
 #endif
+
+////////////////////////////////////////////////////////////////////////////
+// Excerpts from Asteria: <asteria/fwd.hpp> and <asteria/rocket/fwd.hpp>.
+// Kept identical to those in Asteria.
+
+#include <type_traits>  // common_type
+#include <iterator>  // std::size(), std::end()
+#include <utility>  // std::exchange()
+#include <atomic>  // std::atomic_signal_fence()
+#include <cstring>  // std::memset(), std::memcpy()
+#include <cstdlib>  // std::abs()
+#include <cstddef>
+#include <cstdint>
+#if defined _MSC_VER && defined _WIN64
+#  include <intrin.h>  // _umul128(), __umulh()
+#endif
+namespace asteria {
+namespace noadl = asteria;
+
+#define ASTERIA_ALWAYS_INLINE     __attribute__((__always_inline__)) __inline__
+#define ASTERIA_SET_IF(x, ...)   ((x) && ((void) (*(x) = (__VA_ARGS__)), true))
+
+using ::std::common_type;
+using ::std::forward;
+using ::std::uint64_t;
+
+template<typename firstT, typename secondT, typename... restT>
+struct select_type
+  : select_type<typename select_type<firstT, secondT>::type, restT...>  { };
+
+template<typename firstT, typename secondT>
+struct select_type<firstT, secondT>
+  : common_type<firstT, secondT>  { };
+
+template<typename lhsT, typename rhsT>
+constexpr
+typename select_type<lhsT&&, rhsT&&>::type
+min(lhsT&& lhs, rhsT&& rhs)
+  {
+    return (rhs < lhs) ? forward<rhsT>(rhs) : forward<lhsT>(lhs);
+  }
+
+template<typename lhsT, typename rhsT, typename... restT>
+constexpr
+typename select_type<lhsT&&, rhsT&&, restT&&...>::type
+min(lhsT&& lhs, rhsT&& rhs, restT&&... rest)
+  {
+    return noadl::min(noadl::min(forward<lhsT>(lhs), forward<rhsT>(rhs)),
+                      forward<restT>(rest)...);
+  }
+
+constexpr
+uint64_t
+lzcnt64(uint64_t x) noexcept
+  {
+    return (x != 0) ? static_cast<uint64_t>(__builtin_clzll(x) & 63) : 64;
+  }
+
+ASTERIA_ALWAYS_INLINE
+uint64_t
+mulh128(uint64_t x, uint64_t y, uint64_t* lo = nullptr) noexcept
+  {
+#if defined __SIZEOF_INT128__
+    __extension__ unsigned __int128 r = static_cast<unsigned __int128>(x) * y;
+    ASTERIA_SET_IF(lo, static_cast<uint64_t>(r));
+    return static_cast<uint64_t>(r >> 64);
+#elif defined _MSC_VER && defined _M_X64 && !defined _M_ARM64EC
+    uint64_t xyl, xyh;
+    xyl = _umul128(x, y, &xyh);
+    ASTERIA_SET_IF(lo, xyl);
+    return xyh;
+#elif defined _MSC_VER && defined _WIN64
+    ASTERIA_SET_IF(lo, x * y);
+    return __umulh(x, y);
+#else
+    // https://github.com/catid/fp61/blob/master/fp61.h
+    constexpr uint64_t M = 0x100000000ULL;
+    uint64_t xl = x % M, xh = x / M, yl = y % M, yh = y / M;
+    uint64_t xlyl = xl * yl, xhyl = xh * yl, xlyh = xl * yh, xhyh = xh * yh;
+    ASTERIA_SET_IF(lo, xlyl + ((xhyl + xlyh) % M) * M);
+    return (xlyl / M + xhyl + xlyh % M) / M + xlyh / M + xhyh;
+#endif
+  }
+
+}  // namespace asteria
+
+////////////////////////////////////////////////////////////////////////////
+// This file is part of Asteria.
+// Copyright (C) 2018-2026 LH_Mouse. All wrongs reserved.
+
 #include "ascii_numput.hpp"
-#include "xassert.hpp"
 namespace asteria {
 namespace {
 
@@ -260,14 +349,11 @@ void
 do_get_small_decimal(const char*& str_out, uint32_t& len_out, uint32_t value)
   {
     // Get the string for a non-negative value.
+    uint32_t lt_10 = static_cast<uint32_t>(value < 10);
+    uint32_t lt_100 = static_cast<uint32_t>(value < 100);
+    uint32_t lt_1000 = static_cast<uint32_t>(value < 1000);
     str_out = s_small_decimals[value] + 1;
-
-    // Calculate the length of the string. There shall be a byte whose MSB
-    // becomes one after the subtraction below, but was zero before it.
-    uint32_t bytes = load_le<uint32_t>(str_out);
-    constexpr uint32_t bmask = UINT32_MAX / 0xFFU;
-    bytes = (bytes - bmask) & (bytes ^ (bmask << 7)) & (bmask << 7);
-    len_out = tzcnt32(bytes) / 8U;
+    len_out = 4 - lt_1000 - lt_100 - lt_10;
   }
 
 template<uint32_t base>
@@ -1061,6 +1147,20 @@ enum fpclass : uint8_t
     fpclass_normal     = 4,
   };
 
+struct special_class_strings
+  {
+    uint8_t len;
+    char neg_str[11];
+  }
+constexpr s_special_class_strings[] =
+  {
+    { 1, "-0" },  // fpclass_zero
+    { 0, "" },  // fpclass_subnormal
+    { 8, "-infinity" },  // fpclass_infinity
+    { 3, "-nan" },  // fpclass_nan
+    { 0, "" },  // fpclass_normal
+  };
+
 struct frexp
   {
     fpclass cls;
@@ -1068,6 +1168,17 @@ struct frexp
     int exp;
     uint64_t mant;
   };
+
+inline
+bool
+do_get_special_class_string(const char*& str_out, uint32_t& len_out, const frexp& frx)
+  {
+    ASTERIA_ASSERT(frx.cls < ::std::size(s_special_class_strings));
+    const auto& scl = s_special_class_strings[frx.cls];
+    str_out = scl.neg_str + 1 - frx.sign;
+    len_out = static_cast<uint32_t>(scl.len) + frx.sign;
+    return scl.len != 0;
+  }
 
 frexp
 do_frexp2_23(float value)
@@ -1202,13 +1313,14 @@ do_frexp10_8(float value)
       u0 = ::std::exchange(u1, u1 * 10U);
       u0r = ::std::exchange(u1r, (s_decimal_multipliers[uidx].mant + UINT32_MAX) >> 32);
       u0sh = ::std::exchange(u1sh, s_decimal_multipliers[uidx].exp2 - 33);
+      uidx ++;
       ASTERIA_ASSERT(mant_diff < 1000);
-    } while((uidx ++ < 344) && (u1 <= mant_diff));
+    } while((uidx <= 344) && (u1 <= mant_diff));
 
     // If there is a multiple of `u1` in the interval, it is unique and has
     // the maximum number of trailing zeroes. Otherwise, round to the largest
     // power of ten that is not greater than the interval width.
-    uint64_t rounded = ((mant_min * 2 * u1r) >> -u1sh) * u1;
+    uint64_t rounded = (mant_min * 2 * u1r >> -u1sh) * u1;
     if(rounded < mant_min)
       rounded += u1;
 
@@ -1295,8 +1407,9 @@ do_frexp10_17(double value)
       u0 = ::std::exchange(u1, u1 * 10U);
       u0r = ::std::exchange(u1r, s_decimal_multipliers[uidx].mant);
       u0sh = ::std::exchange(u1sh, s_decimal_multipliers[uidx].exp2 - 1);
+      uidx ++;
       ASTERIA_ASSERT(mant_diff < 1000);
-    } while((uidx ++ < 344) && (u1 <= mant_diff));
+    } while((uidx <= 344) && (u1 <= mant_diff));
 
     // If there is a multiple of `u1` in the interval, it is unique and has
     // the maximum number of trailing zeroes. Otherwise, round to the largest
@@ -1322,35 +1435,6 @@ do_frexp10_17(double value)
     frx.exp = static_cast<int>(mlo) - 341;
     frx.mant = bits;
     return frx;
-  }
-
-inline
-bool
-do_is_special_class(const char*& str_out, uint32_t& len_out, const frexp& frx)
-  {
-    switch(frx.cls) {
-      case fpclass_zero:
-        str_out = s_small_decimals[0] + (1U - frx.sign);
-        len_out = 1U + frx.sign;
-        return true;
-
-      case fpclass_infinity:
-        str_out = "-infinity" + (1U - frx.sign);
-        len_out = 8U + frx.sign;
-        return true;
-
-      case fpclass_nan:
-        str_out = "-nan" + (1U - frx.sign);
-        len_out = 3U + frx.sign;
-        return true;
-
-      case fpclass_subnormal:
-      case fpclass_normal:
-        return false;
-
-      default:
-        ASTERIA_ASSERT(false);
-    }
   }
 
 template<uint32_t base, uint64_t divisor>
@@ -1440,6 +1524,8 @@ void
 ascii_numput::
 put_TB(bool value) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     this->m_data = "false\0true" + 6U * value;
     this->m_size = 5U - value;
   }
@@ -1448,6 +1534,8 @@ void
 ascii_numput::
 put_XP(const volatile void* value) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
@@ -1463,6 +1551,8 @@ void
 ascii_numput::
 put_BU(uint64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
@@ -1478,6 +1568,8 @@ void
 ascii_numput::
 put_XU(uint64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     char* wptr = ::std::end(this->m_stor) - 1;
     *wptr = 0;
 
@@ -1493,6 +1585,8 @@ void
 ascii_numput::
 put_DU(uint64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     if((precision == 1) && (value < ::std::size(s_small_decimals))) {
       // Get the static string.
       do_get_small_decimal(this->m_data, this->m_size, static_cast<uint32_t>(value));
@@ -1512,6 +1606,8 @@ void
 ascii_numput::
 put_BI(int64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     bool sign = value < 0;
     uint64_t abs_value = min(-static_cast<uint64_t>(value), static_cast<uint64_t>(value));
 
@@ -1522,7 +1618,7 @@ put_BI(int64_t value, uint32_t precision) noexcept
     ::memcpy(wptr - 4, ".-0b", 4);
     wptr -= 3;
 
-    this->m_data = wptr + (1U - sign);
+    this->m_data = wptr + 1 - sign;
     this->m_size = static_cast<uint32_t>(::std::end(this->m_stor) - 1 - this->m_data);
   }
 
@@ -1530,6 +1626,8 @@ void
 ascii_numput::
 put_XI(int64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     bool sign = value < 0;
     uint64_t abs_value = min(-static_cast<uint64_t>(value), static_cast<uint64_t>(value));
 
@@ -1540,7 +1638,7 @@ put_XI(int64_t value, uint32_t precision) noexcept
     ::memcpy(wptr - 4, ".-0x", 4);
     wptr -= 3;
 
-    this->m_data = wptr + (1U - sign);
+    this->m_data = wptr + 1 - sign;
     this->m_size = static_cast<uint32_t>(::std::end(this->m_stor) - 1 - this->m_data);
   }
 
@@ -1548,6 +1646,8 @@ void
 ascii_numput::
 put_DI(int64_t value, uint32_t precision) noexcept
   {
+    this->m_exp = 0;  // always zero for non-floating-point values
+
     bool sign = value < 0;
     uint64_t abs_value = min(-static_cast<uint64_t>(value), static_cast<uint64_t>(value));
 
@@ -1566,7 +1666,7 @@ put_DI(int64_t value, uint32_t precision) noexcept
     wptr[-1] = '-';
     wptr -= 1;
 
-    this->m_data = wptr + (1U - sign);
+    this->m_data = wptr + 1 - sign;
     this->m_size = static_cast<uint32_t>(::std::end(this->m_stor) - 1 - this->m_data);
   }
 
@@ -1574,8 +1674,10 @@ void
 ascii_numput::
 put_BF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_23(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0b0", 4);
@@ -1607,12 +1709,13 @@ put_BF(float value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp);
+      this->m_exp = frx.exp;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1620,8 +1723,10 @@ void
 ascii_numput::
 put_BEF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_23(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0b0", 4);
@@ -1636,11 +1741,12 @@ put_BEF(float value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp);
+    this->m_exp = frx.exp;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1648,8 +1754,10 @@ void
 ascii_numput::
 put_XF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_23(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0x0", 4);
@@ -1683,12 +1791,13 @@ put_XF(float value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp * 4);
+      this->m_exp = frx.exp * 4;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1696,8 +1805,10 @@ void
 ascii_numput::
 put_XEF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_23(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0x0", 4);
@@ -1714,11 +1825,12 @@ put_XEF(float value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp * 4);
+    this->m_exp = frx.exp * 4;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1726,8 +1838,10 @@ void
 ascii_numput::
 put_DF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp10_8(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "..-0", 4);
@@ -1759,12 +1873,13 @@ put_DF(float value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'e';
       do_write_exponent(wptr, frx.exp);
+      this->m_exp = frx.exp;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (3U - frx.sign);
+    this->m_data = this->m_stor + 3 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1772,8 +1887,10 @@ void
 ascii_numput::
 put_DEF(float value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp10_8(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "..-0", 4);
@@ -1788,11 +1905,12 @@ put_DEF(float value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'e';
     do_write_exponent(wptr, frx.exp);
+    this->m_exp = frx.exp;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (3U - frx.sign);
+    this->m_data = this->m_stor + 3 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1800,8 +1918,10 @@ void
 ascii_numput::
 put_BD(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_52(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0b0", 4);
@@ -1833,12 +1953,13 @@ put_BD(double value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp);
+      this->m_exp = frx.exp;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1846,8 +1967,10 @@ void
 ascii_numput::
 put_BED(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_52(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0b0", 4);
@@ -1862,11 +1985,12 @@ put_BED(double value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp);
+    this->m_exp = frx.exp;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1874,8 +1998,10 @@ void
 ascii_numput::
 put_XD(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_52(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0x0", 4);
@@ -1909,12 +2035,13 @@ put_XD(double value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'p';
       do_write_exponent(wptr, frx.exp * 4);
+      this->m_exp = frx.exp * 4;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1922,8 +2049,10 @@ void
 ascii_numput::
 put_XED(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp2_52(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "-0x0", 4);
@@ -1940,11 +2069,12 @@ put_XED(double value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'p';
     do_write_exponent(wptr, frx.exp * 4);
+    this->m_exp = frx.exp * 4;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (1U - frx.sign);
+    this->m_data = this->m_stor + 1 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1952,8 +2082,10 @@ void
 ascii_numput::
 put_DD(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp10_17(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "..-0", 4);
@@ -1985,12 +2117,13 @@ put_DD(double value) noexcept
       *rdxpp = this->m_rdxp;
       *(wptr ++) = 'e';
       do_write_exponent(wptr, frx.exp);
+      this->m_exp = frx.exp;
     }
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (3U - frx.sign);
+    this->m_data = this->m_stor + 3 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 
@@ -1998,8 +2131,10 @@ void
 ascii_numput::
 put_DED(double value) noexcept
   {
+    this->m_exp = 0;  // set to zero for non-finite values
+
     frexp frx = do_frexp10_17(value);
-    if(do_is_special_class(this->m_data, this->m_size, frx))
+    if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
     ::memcpy(this->m_stor, "..-0", 4);
@@ -2014,11 +2149,12 @@ put_DED(double value) noexcept
     *rdxpp = this->m_rdxp;
     *(wptr ++) = 'e';
     do_write_exponent(wptr, frx.exp);
+    this->m_exp = frx.exp;
 
     ASTERIA_ASSERT(wptr < ::std::end(this->m_stor));
     *wptr = 0;
 
-    this->m_data = this->m_stor + (3U - frx.sign);
+    this->m_data = this->m_stor + 3 - frx.sign;
     this->m_size = static_cast<uint32_t>(wptr - this->m_data);
   }
 

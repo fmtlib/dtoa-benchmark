@@ -4,8 +4,11 @@
 #ifndef ASTERIA_ROCKET_ASCII_NUMPUT_
 #define ASTERIA_ROCKET_ASCII_NUMPUT_
 
-#include "fwd.hpp"
-#include "xassert.hpp"
+#include <stddef.h>
+#include <stdint.h>
+#ifndef ASTERIA_ASSERT
+#  define ASTERIA_ASSERT(...)  (static_cast<void>(__VA_ARGS__))
+#endif
 namespace asteria {
 
 class ascii_numput
@@ -22,6 +25,7 @@ class ascii_numput
     // These pointers may point to static, immutable storage.
     const char* m_data = "";
     uint32_t m_size = 0;
+    int m_exp = 0;
 
   public:
     // Initializes an empty string.
@@ -81,12 +85,19 @@ class ascii_numput
         return this->m_data[k];
       }
 
+    int
+    exponent() const noexcept
+      {
+        return this->m_exp;
+      }
+
     void
     clear() noexcept
       {
         this->m_stor[0] = 0;
         this->m_data = this->m_stor;
         this->m_size = 0;
+        this->m_exp = 0;
       }
 
     // Gets and sets the radix point.
@@ -134,51 +145,51 @@ class ascii_numput
     void
     put_DI(int64_t value, uint32_t precision = 1) noexcept;
 
-    // * IEEE-754 single-precision floating-point in binary
+    // * IEEE-754 single-precision number in binary
     void
     put_BF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in binary scientific notation
+    // * IEEE-754 single-precision number in binary scientific notation
     void
     put_BEF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in hexadecimal
+    // * IEEE-754 single-precision number in hexadecimal
     void
     put_XF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in hexadecimal scientific notation
+    // * IEEE-754 single-precision number in hexadecimal scientific notation
     void
     put_XEF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in decimal
+    // * IEEE-754 single-precision number in decimal
     void
     put_DF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in decimal scientific notation
+    // * IEEE-754 single-precision number in decimal scientific notation
     void
     put_DEF(float value) noexcept;
 
-    // * IEEE-754 single-precision floating-point in binary
+    // * IEEE-754 single-precision number in binary
     void
     put_BD(double value) noexcept;
 
-    // * IEEE-754 double-precision floating-point in binary scientific notation
+    // * IEEE-754 double-precision number in binary scientific notation
     void
     put_BED(double value) noexcept;
 
-    // * IEEE-754 double-precision floating-point in hexadecimal
+    // * IEEE-754 double-precision number in hexadecimal
     void
     put_XD(double value) noexcept;
 
-    // * IEEE-754 double-precision floating-point in hexadecimal scientific notation
+    // * IEEE-754 double-precision number in hexadecimal scientific notation
     void
     put_XED(double value) noexcept;
 
-    // * IEEE-754 double-precision floating-point in decimal
+    // * IEEE-754 double-precision number in decimal
     void
     put_DD(double value) noexcept;
 
-    // * IEEE-754 double-precision floating-point in decimal scientific notation
+    // * IEEE-754 double-precision number in decimal scientific notation
     void
     put_DED(double value) noexcept;
 

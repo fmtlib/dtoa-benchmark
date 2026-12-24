@@ -64,7 +64,7 @@ add_executable(
   src/xjb/xjb64.cpp # 28 Jul 2026: 7e6e7c4
   src/uscale/uscale.c # 19 Jan 2026: 6255750
   src/yy/yy_double.c
-  src/zmij/zmij.cc # 1 May 2026: 4a28cf4
+  src/zmij/zmij.cc # 24 Dec 2026: 69bbda0
 )
 
 target_compile_options(dtoa-benchmark PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)

@@ -1180,15 +1180,14 @@ do_get_special_class_string(const char*& str_out, uint32_t& len_out, const frexp
     return scl.len != 0;
   }
 
-frexp
-do_frexp2_23(float value)
+void
+do_frexp2_23(frexp& frx, float value)
   {
     // Extract the biased exponent and mantissa without the hidden bit.
     uint32_t bits;
     static_assert(sizeof(bits) == sizeof(value));
     ::memcpy(&bits, &value, sizeof(bits));
 
-    frexp frx;
     frx.cls = fpclass_normal;
     frx.sign = static_cast<int32_t>(bits) < 0;
     frx.exp = static_cast<int>(bits >> 23) & 0xFF;
@@ -1198,7 +1197,7 @@ do_frexp2_23(float value)
       // The value is not normal.
       frx.cls = static_cast<fpclass>((frx.exp & 2) | (frx.mant + INT64_MAX) >> 63);
       if(frx.cls != fpclass_subnormal)
-        return frx;
+        return;
 
       // Normalize the subnormal value.
       int sh = static_cast<int>(lzcnt64(frx.mant)) - 40;
@@ -1211,18 +1210,16 @@ do_frexp2_23(float value)
     // floating-point notation.
     frx.exp -= 150;
     frx.mant |= 0x800000ULL;
-    return frx;
   }
 
-frexp
-do_frexp2_52(double value)
+void
+do_frexp2_52(frexp& frx, double value)
   {
     // Extract the biased exponent and mantissa without the hidden bit.
     uint64_t bits;
     static_assert(sizeof(bits) == sizeof(value));
     ::memcpy(&bits, &value, sizeof(bits));
 
-    frexp frx;
     frx.cls = fpclass_normal;
     frx.sign = static_cast<int64_t>(bits) < 0;
     frx.exp = static_cast<int>((bits >> 52)) & 0x7FF;
@@ -1232,7 +1229,7 @@ do_frexp2_52(double value)
       // The value is not normal.
       frx.cls = static_cast<fpclass>((frx.exp & 2) | (frx.mant + INT64_MAX) >> 63);
       if(frx.cls != fpclass_subnormal)
-        return frx;
+        return;
 
       // Normalize the subnormal value.
       int sh = static_cast<int>(lzcnt64(frx.mant)) - 11;
@@ -1245,18 +1242,16 @@ do_frexp2_52(double value)
     // floating-point notation.
     frx.exp -= 1075;
     frx.mant |= 0x10000000000000ULL;
-    return frx;
   }
 
-frexp
-do_frexp10_8(float value)
+void
+do_frexp10_8(frexp& frx, float value)
   {
     // Extract the biased exponent and mantissa without the hidden bit.
     uint32_t bits;
     static_assert(sizeof(bits) == sizeof(value));
     ::memcpy(&bits, &value, sizeof(bits));
 
-    frexp frx;
     frx.cls = fpclass_normal;
     frx.sign = static_cast<int32_t>(bits) < 0;
     frx.exp = static_cast<int>((bits >> 23)) & 0xFF;
@@ -1266,7 +1261,7 @@ do_frexp10_8(float value)
       // The value is not normal.
       frx.cls = static_cast<fpclass>((frx.exp & 2) | (frx.mant + INT64_MAX) >> 63);
       if(frx.cls != fpclass_subnormal)
-        return frx;
+        return;
 
       // Normalize the subnormal value and remove the hidden bit.
       int sh = static_cast<int>(lzcnt64(frx.mant)) - 40;
@@ -1343,18 +1338,16 @@ do_frexp10_8(float value)
     // notation.
     frx.exp = static_cast<int>(mlo) - 332;
     frx.mant = bits;
-    return frx;
   }
 
-frexp
-do_frexp10_17(double value)
+void
+do_frexp10_17(frexp& frx, double value)
   {
     // Extract the biased exponent and mantissa without the hidden bit.
     uint64_t bits;
     static_assert(sizeof(bits) == sizeof(value));
     ::memcpy(&bits, &value, sizeof(bits));
 
-    frexp frx;
     frx.cls = fpclass_normal;
     frx.sign = static_cast<int64_t>(bits) < 0;
     frx.exp = static_cast<int>(bits >> 52) & 0x7FF;
@@ -1364,7 +1357,7 @@ do_frexp10_17(double value)
       // The value is not normal.
       frx.cls = static_cast<fpclass>((frx.exp & 2) | (frx.mant + INT64_MAX) >> 63);
       if(frx.cls != fpclass_subnormal)
-        return frx;
+        return;
 
       // Normalize the subnormal value and remove the hidden bit.
       int sh = static_cast<int>(lzcnt64(frx.mant)) - 11;
@@ -1440,7 +1433,6 @@ do_frexp10_17(double value)
     // notation.
     frx.exp = static_cast<int>(mlo) - 341;
     frx.mant = bits;
-    return frx;
   }
 
 template<uint32_t base, uint64_t divisor>
@@ -1682,7 +1674,8 @@ put_BF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_23(value);
+    frexp frx;
+    do_frexp2_23(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1731,7 +1724,8 @@ put_BEF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_23(value);
+    frexp frx;
+    do_frexp2_23(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1762,7 +1756,8 @@ put_XF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_23(value);
+    frexp frx;
+    do_frexp2_23(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1813,7 +1808,8 @@ put_XEF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_23(value);
+    frexp frx;
+    do_frexp2_23(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1846,7 +1842,8 @@ put_DF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp10_8(value);
+    frexp frx;
+    do_frexp10_8(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1895,7 +1892,8 @@ put_DEF(float value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp10_8(value);
+    frexp frx;
+    do_frexp10_8(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1926,7 +1924,8 @@ put_BD(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_52(value);
+    frexp frx;
+    do_frexp2_52(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -1975,7 +1974,8 @@ put_BED(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_52(value);
+    frexp frx;
+    do_frexp2_52(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -2006,7 +2006,8 @@ put_XD(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_52(value);
+    frexp frx;
+    do_frexp2_52(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -2057,7 +2058,8 @@ put_XED(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp2_52(value);
+    frexp frx;
+    do_frexp2_52(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -2090,7 +2092,8 @@ put_DD(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp10_17(value);
+    frexp frx;
+    do_frexp10_17(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 
@@ -2139,7 +2142,8 @@ put_DED(double value) noexcept
   {
     this->m_exp = 0;  // set to zero for non-finite values
 
-    frexp frx = do_frexp10_17(value);
+    frexp frx;
+    do_frexp10_17(frx, value);
     if(do_get_special_class_string(this->m_data, this->m_size, frx))
       return;
 

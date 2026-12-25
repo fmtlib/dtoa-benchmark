@@ -28,7 +28,7 @@ add_executable(
   src/benchmark.cc
 
   # Tests:
-  #src/asteria-test.cc
+  src/asteria-test.cc
   src/double-conversion-test.cc
   src/dragonbox-test.cc
   src/experimental-test.cc

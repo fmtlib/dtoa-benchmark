@@ -1,10 +1,10 @@
 #include "asteria/ascii_numput.hpp"
 #include "benchmark.h"
+#include <string.h>
 
 static register_method _("asteria", [](double value, char* buffer) -> char* {
-  rocket::ascii_numput p;
+  asteria::ascii_numput p;
   p.put_DD(value);
-  size_t size = p.size();
-  memcpy(buffer, p.data(), size);
-  return buffer + size;
+  memcpy(buffer, p.data(), p.size() + 1);
+  return buffer + p.size();
 });

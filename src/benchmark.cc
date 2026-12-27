@@ -388,6 +388,45 @@ class pretty_reporter : public benchmark::ConsoleReporter {
   }
 };
 
+// 64-bit FNV-1a over the binary64 bit patterns in order, each hashed in
+// little-endian byte order regardless of the host.
+auto checksum(const std::vector<double>& data) -> std::string {
+  uint64_t hash = 0xcbf29ce484222325;
+  for (double d : data) {
+    uint64_t bits = 0;
+    memcpy(&bits, &d, sizeof(d));
+    for (int i = 0; i < 8; ++i) {
+      hash ^= (bits >> (i * 8)) & 0xff;
+      hash *= 0x100000001b3;
+    }
+  }
+  return fmt::format("{:016x}", hash);
+}
+
+// JSON reporter that adds checksums of the enabled datasets to the context.
+// Google Benchmark reports the console context first, so the checksums only
+// appear in the JSON output.
+class checksum_json_reporter : public benchmark::JSONReporter {
+ public:
+  checksum_json_reporter(bool random, bool canada)
+      : random_(random), canada_(canada) {}
+
+  auto ReportContext(const Context& context) -> bool override {
+    benchmark::AddCustomContext("mixed_checksum", checksum(get_mixed_pool()));
+    if (random_)
+      benchmark::AddCustomContext("random_checksum",
+                                  checksum(get_random_pool()));
+    if (canada_)
+      benchmark::AddCustomContext("canada_checksum",
+                                  checksum(get_canada_pool()));
+    return JSONReporter::ReportContext(context);
+  }
+
+ private:
+  bool random_;
+  bool canada_;
+};
+
 }  // namespace
 
 register_method::register_method(const char* name, dtoa_fun dtoa) {
@@ -463,7 +502,7 @@ auto main(int argc, char** argv) -> int {
     benchmark::AddCustomContext("commit_hash", commit_hash);
 
   pretty_reporter console;
-  benchmark::JSONReporter json_rep;
+  checksum_json_reporter json_rep(random, canada);
   if (json_out.empty())
     benchmark::RunSpecifiedBenchmarks(&console);
   else

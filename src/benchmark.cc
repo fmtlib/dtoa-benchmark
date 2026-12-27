@@ -76,12 +76,12 @@ struct from_chars_result {
   size_t count;
 };
 
-auto from_chars(const char* buffer) -> from_chars_result {
+auto from_chars(const char* buffer, size_t size) -> from_chars_result {
   using namespace double_conversion;
   StringToDoubleConverter converter(
       StringToDoubleConverter::ALLOW_TRAILING_JUNK, 0.0, 0.0, NULL, NULL);
   int count = 0;
-  double value = converter.StringToDouble(buffer, 1024, &count);
+  double value = converter.StringToDouble(buffer, int(size), &count);
   return {value, size_t(count)};
 }
 
@@ -127,7 +127,7 @@ void verify(const method& m) {
     }
 
     size_t len = strlen(buffer);
-    auto [roundtrip, count] = from_chars(buffer);
+    auto [roundtrip, count] = from_chars(buffer, len);
     if (len != count) {
       fmt::print("error: some extra character {} -> '{}'\n", value, buffer);
       throw std::exception();
@@ -196,8 +196,8 @@ auto get_random_digit_data(int digit) -> const double* {
 
         // Limit the number of digits.
         char buffer[64];
-        snprintf(buffer, sizeof(buffer), "%.*g", digit, d);
-        data.push_back(from_chars(buffer).value);
+        int len = snprintf(buffer, sizeof(buffer), "%.*g", digit, d);
+        data.push_back(from_chars(buffer, size_t(len)).value);
       }
     }
     return data;
@@ -226,7 +226,7 @@ auto get_random_pool() -> const std::vector<double>& {
   static const std::vector<double> pool = [] {
     std::vector<double> v;
     v.reserve(num_random_doubles);
-    std::mt19937_64 gen(std::mt19937_64::default_seed);
+    std::mt19937_64 gen;
     while (v.size() < num_random_doubles) {
       uint64_t bits = gen();
       if (((bits >> 52) & 0x7ff) == 0x7ff) continue;  // Skip inf and NaN.
@@ -256,7 +256,7 @@ auto get_canada_pool() -> const std::vector<double>& {
         i = json.find('"', i + 1);
         if (i == std::string::npos) break;
       } else if (c == '-' || (c >= '0' && c <= '9')) {
-        auto [value, count] = from_chars(json.c_str() + i);
+        auto [value, count] = from_chars(json.data() + i, json.size() - i);
         if (count == 0) break;
         v.push_back(value);
         i += count - 1;

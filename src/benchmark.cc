@@ -10,15 +10,16 @@
 #include <stdio.h>   // rename, snprintf
 #include <string.h>  // memcpy, strcmp, strlen
 
-#include <algorithm>  // std::sort, std::shuffle
+#include <algorithm>  // std::sort
 #include <cmath>      // std::abs
 #include <exception>
 #include <fstream>
 #include <iterator>  // std::istreambuf_iterator
 #include <limits>
-#include <random>  // std::mt19937, std::mt19937_64
+#include <random>  // std::mt19937_64
 #include <string>
 #include <string_view>
+#include <utility>  // std::swap
 #include <vector>
 
 #include "double-conversion/double-conversion.h"
@@ -213,7 +214,10 @@ auto get_mixed_pool() -> const std::vector<double>& {
       const double* p = get_random_digit_data(d);
       v.insert(v.end(), p, p + num_doubles_per_digit);
     }
-    std::shuffle(v.begin(), v.end(), std::mt19937(0));
+    // Not std::shuffle: its algorithm is implementation-defined, so libstdc++,
+    // libc++ and MSVC produce different orders from the same generator.
+    std::mt19937_64 gen;
+    for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[gen() % i]);
     return v;
   }();
   return pool;

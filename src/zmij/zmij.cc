@@ -231,6 +231,10 @@ auto shr_round_even(uint128_t value, int n) noexcept -> uint128_t {
   return q;
 }
 
+// Type of a decimal exponent used as a table index. A 64-bit type avoids sign
+// extension on x86-64 while AArch64 can fold it into addressing.
+using dec_exp_type = std::conditional<ZMIJ_X86_64, int64_t, int>::type;
+
 constexpr uint64_t pow10s[] = {
     1,
     10,
@@ -269,23 +273,27 @@ struct pow10_significand_table {
         t.data[num_pow10s - i - 1] = result.hi;
         t.data[num_pow10s * 2 - i - 1] = result.lo;
       } else {
-        t.data[i * 2] = result.hi;
-        t.data[i * 2 + 1] = result.lo;
+        t.data[(num_pow10s - i - 1) * 2] = result.hi;
+        t.data[(num_pow10s - i - 1) * 2 + 1] = result.lo;
       }
     }
     return t;
   }
 
-  ZMIJ_CONSTEXPR20 auto operator[](int dec_exp) const noexcept -> uint128 {
+  ZMIJ_CONSTEXPR20 auto operator[](dec_exp_type dec_exp) const noexcept
+      -> uint128 {
     constexpr int dec_exp_min = -307;
-    int i = dec_exp - dec_exp_min;
-    if (compress) return zmij::detail::compute_pow10(dec_exp);
+    if (compress) return zmij::detail::compute_pow10(int(dec_exp));
+    // The caller passes -e - 1 as dec_exp, so ~dec_exp recovers e.
     if (!split_tables) {
-      const uint64_t* p = data + i * 2;
+      const uint64_t* p = data + ~dec_exp * 2;
+      // Add the constant part of the index in the loads.
+      if (!zmij::detail::is_constant_evaluated()) ZMIJ_ASM(("" : "+r"(p)));
+      p += (num_pow10s + dec_exp_min) * 2;
       return {p[0], p[1]};
     }
-    // The caller passes -e - 1 as dec_exp, so ~dec_exp recovers e. Picking the
-    // base so that e itself is the index lets both loads share sxtw addressing.
+    // Picking the base so that e itself is the index lets both loads share sxtw
+    // addressing.
     const uint64_t* p = data + num_pow10s + dec_exp_min;
     if (!zmij::detail::is_constant_evaluated()) ZMIJ_ASM(("" : "+r"(p)));
     return {p[~dec_exp], p[~dec_exp + num_pow10s]};
@@ -477,8 +485,12 @@ constexpr auto fixed_entry_align() noexcept -> int {
 struct fixed_layout_table {
   static constexpr bool enable = ZMIJ_USE_CONSTEXPR != 0;
   using traits = float_traits<double>;
-  static constexpr int num_entries =
+  static constexpr int num_fixed =
       traits::max_fixed_dec_exp - traits::min_fixed_dec_exp + 1;
+  // The SSE4.1 path has an extra entry for exponential notation. Before the
+  // exponent it is the same as fixed notation with dec_exp == 0.
+  static constexpr int sci_slot = num_fixed;
+  static constexpr int num_entries = num_fixed + ZMIJ_USE_SSE4_1;
 
   struct alignas(fixed_entry_align()) entry {
 #if ZMIJ_USE_SSE4_1
@@ -516,14 +528,14 @@ struct fixed_layout_table {
       e.last_digit_pos[extra] = uint8_t(len + (0 <= dec_exp && dec_exp < len));
     }
 
-    // Build the shuffle tables from natural-order BCD (to_digits puts BCD[k]
-    // at byte k). extra_digit == 0 drops the leading zero, so digits start at
-    // BCD[!extra]; point_slot gets a pshufb zero-marker (0xFF) for the point.
+    // Build the shuffle tables from reversed BCD (digit k is at byte 15 - k).
+    // extra_digit == 0 drops the leading zero, so digits start at !extra;
+    // point_slot gets a pshufb zero-marker (0xFF) for the point.
     int point_slot = (dec_exp >= 0 && dec_exp <= 14) ? 1 + dec_exp : 128;
     for (int extra = 0; extra < 2; ++extra) {
-      unsigned char bcd_idx = !extra;
+      int bcd_idx = bcd_size - 1 - !extra;
       for (int i = 0; i < bcd_size; ++i)
-        e.shuffle[extra][i] = i == point_slot ? 0xFF : bcd_idx++;
+        e.shuffle[extra][i] = uint8_t(i == point_slot ? 0xFF : bcd_idx--);
     }
 #endif  // ZMIJ_USE_SSE4_1
 
@@ -540,6 +552,7 @@ struct fixed_layout_table {
     for (int dec_exp = traits::min_fixed_dec_exp;
          dec_exp <= traits::max_fixed_dec_exp && enable; ++dec_exp)
       t.data[dec_exp - traits::min_fixed_dec_exp] = compute(dec_exp);
+    if (enable && ZMIJ_USE_SSE4_1) t.data[num_entries - 1] = compute(0);
     return t;
   }
 
@@ -851,6 +864,26 @@ template <> struct dec_digits<64> {
   int num_digits;
 };
 
+#if ZMIJ_USE_SSE
+// Converts value < 10**16 to BCD, in reverse order for SSE4.1.
+ZMIJ_INLINE auto to_bcd16(uint64_t value, const data& d) noexcept -> __m128i {
+  uint32_t hi = uint32_t(value / 100000000);
+  uint32_t lo = uint32_t(value % 100000000);
+
+  const __m128i div10k = _mm_load_si128(m128ptr(&d.div10k));
+  const __m128i neg10k = _mm_load_si128(m128ptr(&d.neg10k));
+  __m128i x = _mm_set_epi64x(hi, lo);
+  __m128i y = _mm_add_epi64(
+      x, _mm_mul_epu32(neg10k,
+                       _mm_srli_epi64(_mm_mul_epu32(x, div10k), div10k_exp)));
+
+  // Shuffle to ensure correctly ordered result from SSE2 path.
+  if (!ZMIJ_USE_SSE4_1) y = _mm_shuffle_epi32(y, _MM_SHUFFLE(0, 1, 2, 3));
+
+  return to_bcd_4x4(y, d);
+}
+#endif  // ZMIJ_USE_SSE
+
 // Converts a significand to decimal digits, removing trailing zeros. value has
 // up to 17 decimal digits (16-17 for normals) for double (num_bits == 64) and
 // up to 9 digits (8-9 for normals) for float.
@@ -876,20 +909,7 @@ ZMIJ_INLINE auto to_digits(uint64_t value, const data& d) noexcept
       vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(is_not_zero, 4)), 0);
   return {str, 16 - (clz(nonzero_mask) >> 2)};
 #else  // ZMIJ_USE_SSE
-  uint32_t hi = uint32_t(value / 100000000);
-  uint32_t lo = uint32_t(value % 100000000);
-
-  const __m128i div10k = _mm_load_si128(m128ptr(&d.div10k));
-  const __m128i neg10k = _mm_load_si128(m128ptr(&d.neg10k));
-  __m128i x = _mm_set_epi64x(hi, lo);
-  __m128i y = _mm_add_epi64(
-      x, _mm_mul_epu32(neg10k,
-                       _mm_srli_epi64(_mm_mul_epu32(x, div10k), div10k_exp)));
-
-  // Shuffle to ensure correctly ordered result from SSE2 path.
-  if (!ZMIJ_USE_SSE4_1) y = _mm_shuffle_epi32(y, _MM_SHUFFLE(0, 1, 2, 3));
-
-  __m128i bcd = to_bcd_4x4(y, d);
+  __m128i bcd = to_bcd16(value, d);
 
   // Computed against current bcd (rather than the post-bswap bcd) so the mask
   // is derived in parallel with the shuffle on the SSE4.1 path.
@@ -1031,6 +1051,64 @@ ZMIJ_INLINE auto write_exp(char* buffer, int dec_exp) noexcept -> char* {
   return buffer + 2;
 }
 
+#if ZMIJ_USE_SSE4_1
+// Writes a double given its 15-16 leading digits (sig) and an optional last
+// digit. dec_exp is the leading digit's exponent.
+ZMIJ_INLINE auto write_double_simd(char* buffer, uint64_t sig, int last_digit,
+                                   bool has_last_digit, bool has_extra_digit,
+                                   int64_t dec_exp, const data& d) noexcept
+    -> char* {
+  using table = fixed_layout_table;
+  uint64_t extra = has_extra_digit, last = has_last_digit;
+  // Keep GCC from materializing each flag more than once.
+  ZMIJ_ASM(("" : "+r"(extra), "+r"(last)));
+
+  __m128i bcd = to_bcd16(sig, d);
+  uint64_t mask =
+      uint64_t(_mm_movemask_epi8(_mm_cmpgt_epi8(bcd, _mm_setzero_si128())));
+  // The number of digits to drop: 0 if there is a last digit, otherwise the
+  // last digit and all trailing zeros.
+  int64_t num_dropped = ctz(mask * 2 + last);
+  __m128i digits = _mm_or_si128(bcd, _mm_load_si128(m128ptr(&d.zeros)));
+
+  uint64_t slot = uint64_t(dec_exp - float_traits<double>::min_fixed_dec_exp);
+  if (slot < uint64_t(table::sci_slot)) {
+    memcpy(buffer, &zeros, 8);  // For dec_exp < 0.
+    const auto* layout_ptr = &d.fixed_layouts.data[slot];
+    // Keep GCC from recomputing the entry address for each load.
+    ZMIJ_ASM(("" : "+r"(layout_ptr)));
+    const auto& layout = *layout_ptr;
+    char* start = buffer;
+    buffer += layout.start_pos;
+    __m128i shuffle = _mm_load_si128(m128ptr(&layout.shuffle[extra]));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(buffer),
+                     _mm_shuffle_epi8(digits, shuffle));
+    // The point can push the last BCD digit outside of the vector.
+    int tail = _mm_cvtsi128_si32(digits);
+    memcpy(buffer + 16, &tail, 4);
+    start[layout.point_pos] = '.';
+    // The last digit can be in the integer part even if it is not significant.
+    buffer[layout.last_digit_pos[extra]] =
+        char('0' + (-int(last) & last_digit));
+    return buffer + (layout.end_pos + 15)[int64_t(extra) - num_dropped];
+  }
+
+  const auto& layout = d.fixed_layouts.data[table::sci_slot];
+  __m128i shuffle = _mm_load_si128(m128ptr(&layout.shuffle[extra]));
+  _mm_storeu_si128(reinterpret_cast<__m128i*>(buffer),
+                   _mm_shuffle_epi8(digits, shuffle));
+  int tail = _mm_cvtsi128_si32(digits);
+  memcpy(buffer + 16, &tail, 4);
+  buffer[1] = '.';
+  buffer[16 + extra] = char('0' + last_digit);
+  buffer += (layout.end_pos + 15)[int64_t(extra) - num_dropped];
+  if (!exp_string_table::enable) return write_exp<double>(buffer, int(dec_exp));
+  uint64_t exp_data = d.exp_strings.data[dec_exp + exp_string_table::offset];
+  memcpy(buffer, &exp_data, 8);
+  return buffer + (exp_data >> 56);
+}
+#endif  // ZMIJ_USE_SSE4_1
+
 // Writes num_digits significant digits in scientific form, d[.ddd]e±EE
 // (trailing zeros kept), from the top 16 BCD digits `digits` and low two digits
 // lo. dec_exp is the leading digit's exponent.
@@ -1048,7 +1126,7 @@ ZMIJ_INLINE auto write_scientific_digits(char* buffer,
 
 struct shortest_decimal {
   uint64_t sig;
-  int exp;
+  dec_exp_type exp;
   int last_digit ZMIJ_DEFAULT(0);
   bool has_last_digit ZMIJ_DEFAULT(false);
 };
@@ -1093,17 +1171,17 @@ ZMIJ_INLINE auto to_decimal(UInt bin_sig, int64_t raw_exp, bool regular,
 
   constexpr uint64_t log10_2_sig = 78913;
   constexpr int log10_2_exp = 18;
-  int dec_exp = use_umul128_hi64
-                    ? int(umul128_hi64(uint64_t(bin_exp),
-                                       log10_2_sig << (64 - log10_2_exp)))
-                    : compute_dec_exp(int(bin_exp));
-  // Force 32-bit reg for sxtw addressing. GCC on AArch64 does it unforced
-  // and is faster without the barrier.
+  dec_exp_type dec_exp =
+      use_umul128_hi64 ? int(umul128_hi64(uint64_t(bin_exp),
+                                          log10_2_sig << (64 - log10_2_exp)))
+                       : compute_dec_exp(dec_exp_type(bin_exp));
+  // Force a register for indexing: 32-bit for sxtw addressing on AArch64, where
+  // GCC does it unforced and is faster without the barrier.
   if (ZMIJ_CLANG_VERSION || !ZMIJ_AARCH64) ZMIJ_ASM(("" : "+r"(dec_exp)));
   unsigned char shift = uint8_t(
       exp_shift_table::enable
           ? d.exp_shifts.data[bin_exp + float_traits<double>::exp_offset]
-          : compute_exp_shift(int(bin_exp), dec_exp + 1) + extra_shift);
+          : compute_exp_shift(int(bin_exp), int(dec_exp) + 1) + extra_shift);
   uint64_t even = 1 - (bin_sig & 1);
 
   if (num_bits == 32) {
@@ -1157,15 +1235,17 @@ ZMIJ_INLINE auto to_decimal(UInt bin_sig, int64_t raw_exp, bool regular,
   uint64_t fractional = p.hi << (64 - extra_shift) | p.lo >> extra_shift;
 
   uint64_t half_ulp = (pow10.hi >> (extra_shift + 1 - shift)) + even;
-  bool round_up = fractional + half_ulp < fractional;
-  bool round_down = half_ulp > fractional;
-  integral += round_up;  // Compute integral before digit.
+  uint64_t upper = fractional + half_ulp;
+  integral += upper < fractional;  // Compute integral before digit.
+  // The last digit is kept iff half_ulp <= fractional < 2**64 - half_ulp,
+  // which the wrapped sum folds into one comparison as half_ulp < 2**63.
+  bool has_last_digit = upper >= 2 * half_ulp;
 
   // Derive the extra digit from the fractional part (parallel with rounding),
   // indexing digit_offsets by its top 4 bits, read from p.hi alone.
   uint64_t offset = d.digit_offsets[(p.hi >> (extra_shift - 4)) & 15];
   int digit = int((fractional + offset) >> 60);
-  return {integral, dec_exp, digit, (round_up + round_down) == 0};
+  return {integral, dec_exp, digit, has_last_digit};
 }
 
 struct scaled_value {
@@ -1189,10 +1269,14 @@ ZMIJ_INLINE auto scale(uint64_t bin_sig, int bin_exp, int dec_exp) noexcept
 // Rounds a retained fixed-point value to nearest, ties to even.
 ZMIJ_INLINE auto round_even(scaled_value value) noexcept -> uint64_t {
   constexpr uint64_t half = uint64_t(1) << 63;
-  bool round_up = half < value.fraction ||
-                  (value.fraction == half &&
-                   (value.fraction_tail != 0 || (value.integral & 1) != 0));
-  return value.integral + round_up;
+  // tie_up decides a fraction of exactly half: round up if the tail below it
+  // is nonzero (above the midpoint, not a tie), or on a true tie if the
+  // integral is odd. Adding half - 1 + tie_up to the fraction then carries out
+  // exactly when rounding up: for a fraction above half, or equal to it with
+  // tie_up set.
+  uint64_t tie_up = (value.integral & 1) | (value.fraction_tail != 0);
+  uint64_t sum = value.fraction + (half - 1 + tie_up);
+  return value.integral + (sum < value.fraction);
 }
 
 // A value rounded to `precision` significant digits.
@@ -1215,10 +1299,12 @@ ZMIJ_INLINE auto to_decimal(uint64_t bin_sig, int bin_exp,
     // Round one decimal place coarser; the fraction disambiguates a trailing 5.
     dec_sig = scaled.integral / 10;
     uint64_t last_digit = scaled.integral - dec_sig * 10;
-    bool has_fraction = (scaled.fraction | scaled.fraction_tail) != 0;
-    bool round_up = 5 < last_digit ||
-                    (last_digit == 5 && (has_fraction || (dec_sig & 1) != 0));
-    dec_sig += round_up;
+    // tie_up decides a last digit of exactly 5: round up if anything nonzero
+    // lies below it (above the midpoint, not a tie), or on a true tie if
+    // dec_sig is odd. For any other last digit it does not change the result.
+    uint64_t tie_up =
+        (dec_sig & 1) | ((scaled.fraction | scaled.fraction_tail) != 0);
+    dec_sig += last_digit + tie_up > 5;
     ++dec_exp;
   }
   return {dec_sig * pow10s[18 - precision], dec_exp + precision - 1};
@@ -1276,7 +1362,7 @@ template <typename Float> auto to_decimal(Float value) noexcept -> dec_fp<> {
   auto dec = ::to_decimal<Float>(bin_sig ^ traits::implicit_bit, bin_exp,
                                  bin_sig != 0, static_data);
   auto last_digit = -int(dec.has_last_digit) & dec.last_digit;
-  return {dec.sig * 10 + uint64_t(last_digit), dec.exp, negative};
+  return {dec.sig * 10 + uint64_t(last_digit), int(dec.exp), negative};
 }
 
 template <typename UInt>
@@ -1294,6 +1380,9 @@ template <typename Float>
 auto write(char* buffer, Float value) noexcept -> char* {
   using traits = float_traits<Float>;
   auto bits = traits::to_bits(value);
+  // Keep GCC from moving the value from xmm to a general-purpose register
+  // separately for each use.
+  if (ZMIJ_X86_64) ZMIJ_ASM(("" : "+r"(bits)));
   auto bin_exp = traits::get_exp(bits);  // binary exponent
   auto bin_sig = traits::get_sig(bits);  // binary significand
 
@@ -1330,18 +1419,26 @@ auto write(char* buffer, Float value) noexcept -> char* {
   }
   bool has_last_digit = dec.has_last_digit;
   bool has_extra_digit = dec.sig >= threshold;
-  int dec_exp = dec.exp + traits::max_digits10 - 2 + has_extra_digit;
+  dec_exp_type dec_exp =
+      dec.exp + traits::max_digits10 - 2 + has_extra_digit;
   if ZMIJ_UNLIKELY (traits::num_bits == 32 && dec.sig < uint32_t(1e6)) {
     dec.sig = 10 * dec.sig + uint64_t(-int(has_last_digit) & dec.last_digit);
     has_last_digit = false;
     --dec_exp;
   }
 
+#if ZMIJ_USE_SSE4_1
+  if (traits::num_bits == 64 && fixed_layout_table::enable) {
+    return write_double_simd(buffer, dec.sig, dec.last_digit, has_last_digit,
+                             has_extra_digit, dec_exp, *d);
+  }
+#endif
+
   auto dig = to_digits<traits::num_bits>(dec.sig, *d);
 
   if (traits::num_bits == 32 && float_shuffle_table::enable) {
     return write_float_simd(buffer, dig, dec.last_digit, has_last_digit,
-                            has_extra_digit, dec_exp, *d);
+                            has_extra_digit, int(dec_exp), *d);
   }
 
   // Write significand/fixed.
@@ -1359,22 +1456,8 @@ auto write(char* buffer, Float value) noexcept -> char* {
     if (ZMIJ_AARCH64) ZMIJ_ASM(("" : "+r"(fixed_layouts)));
 
     fixed_layout_table::entry scratch;
-    const auto& layout = fixed_layouts->get(dec_exp, scratch);
+    const auto& layout = fixed_layouts->get(int(dec_exp), scratch);
     buffer += layout.start_pos;
-#if ZMIJ_USE_SSE4_1
-    if (bcd_size == 16) {
-      auto& digits = reinterpret_cast<const __m128i&>(dig.digits);
-      __m128i tbl = _mm_load_si128(m128ptr(&layout.shuffle[has_extra_digit]));
-      __m128i out = _mm_shuffle_epi8(digits, tbl);
-      memcpy(buffer, &out, bcd_size);  // Store the assembled digits in one go.
-      // The point can push BCD[15] outside the vector to buffer[16], so write
-      // it unconditionally (otherwise it's in-vector or overwritten below).
-      buffer[bcd_size] = char(_mm_extract_epi8(digits, 15));
-      start[layout.point_pos] = '.';
-      buffer[layout.last_digit_pos[has_extra_digit]] = last_digit;
-      return buffer + layout.end_pos[num_digits + has_extra_digit - 1];
-    }
-#endif  // ZMIJ_USE_SSE4_1
     write_digits(buffer, dig.digits, !has_extra_digit, *d);
     buffer[bcd_size + has_extra_digit - 1] = last_digit;
     unsigned point_pos = layout.point_pos;
@@ -1399,7 +1482,7 @@ auto write(char* buffer, Float value) noexcept -> char* {
     memcpy(buffer, &exp_data, traits::max_exponent10 >= 100 ? 8 : 4);
     return buffer + len;
   }
-  return write_exp<Float>(buffer, dec_exp);
+  return write_exp<Float>(buffer, int(dec_exp));
 }
 
 template <typename Float>
@@ -1575,7 +1658,8 @@ auto write_general(char* buffer, Float value, int precision) noexcept -> char* {
   int num_digits = lo ? 18 - (lo % 10 == 0) : hi.num_digits;
 
   int lead_exp = dec.lead_exp;
-  if (lead_exp < -4 || lead_exp >= precision) {
+  // lead_exp < -4 || lead_exp >= precision, as one comparison.
+  if (unsigned(lead_exp + 4) >= unsigned(precision + 4)) {
     return write_scientific_digits<Float>(buffer, hi.digits, lo, num_digits,
                                           lead_exp);
   }
@@ -1655,9 +1739,11 @@ auto write_fixed(char* buffer, Float value, int precision) noexcept -> char* {
     dec_sig = integral / pow;
     uint64_t remainder = integral - dec_sig * pow;
     uint64_t half = pow / 2;
-    bool round_up = half < remainder ||
-                    (half == remainder && (has_fraction || (dec_sig & 1) != 0));
-    dec_sig += round_up;
+    // tie_up decides a remainder of exactly half: round up if the fraction
+    // below it is nonzero (above the midpoint, not a tie), or on a true tie if
+    // dec_sig is odd. For any other remainder it does not change the result.
+    uint64_t tie_up = (dec_sig & 1) | has_fraction;
+    dec_sig += remainder + tie_up > half;
   } else {
     dec_sig = round_even(scaled);
   }

@@ -91,7 +91,8 @@ def load_json(path: Path) -> list[tuple[str, int, float]]:
     """Read Google Benchmark's native JSON output.
 
     Each ``benchmarks[]`` entry has a name like ``method`` (mixed pool) or
-    ``method/d<N>`` (per-digit). Ns-per-double comes from
+    ``method/d<N>`` (per-digit). Other datasets such as ``method/random`` and
+    ``method/canada`` are skipped. Ns-per-double comes from
     ``ns_per_double`` if present (written by migrate-csv-to-json.py for
     legacy CSV imports), else the ``Time/double`` user counter that
     ``src/benchmark.cc`` always registers.
@@ -110,6 +111,8 @@ def load_json(path: Path) -> list[tuple[str, int, float]]:
         name = r.get("run_name") or r.get("name") or ""
         sep = name.rfind("/d")
         if sep == -1:
+            if "/" in name:
+                continue
             method, digit = name, 0
         else:
             method = name[:sep]

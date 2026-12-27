@@ -40,6 +40,20 @@ The benchmark runs in two phases:
      is reported as the headline `Time (ns)` in the results table; this is
      the metric to use for an at-a-glance comparison.
 
+   Two additional benchmarks are opt-in:
+
+   * `--random`: 100,000 uniformly distributed finite `double` bit patterns
+     of both signs, generated with `std::mt19937_64`, whose output is fully
+     specified by the C++ standard.
+   * `--canada`: all 111,126 coordinates from
+     [`data/canada.json`](data/canada.json) (from
+     [nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark))
+     in file order, including duplicates.
+
+   Both datasets are identical across platforms. They are reported as
+   `<method>/random` and `<method>/canada` and are not included in the HTML
+   report.
+
    Iteration counts and statistical stabilization are handled by
    [Google Benchmark](https://github.com/google/benchmark).
 

@@ -13,8 +13,10 @@
 #include <algorithm>  // std::sort, std::shuffle
 #include <cmath>      // std::abs
 #include <exception>
+#include <fstream>
+#include <iterator>  // std::istreambuf_iterator
 #include <limits>
-#include <random>  // std::mt19937
+#include <random>  // std::mt19937, std::mt19937_64
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +28,8 @@ namespace {
 
 constexpr int max_digits = std::numeric_limits<double>::max_digits10;
 constexpr int num_doubles_per_digit = 100'000;
+constexpr size_t num_random_doubles = 100'000;
+constexpr size_t num_canada_coordinates = 111'126;
 
 struct method {
   std::string name;
@@ -36,6 +40,10 @@ std::vector<method> methods;
 
 #ifndef MACHINE
 #  define MACHINE "unknown"
+#endif
+
+#ifndef CANADA_JSON
+#  define CANADA_JSON "data/canada.json"
 #endif
 
 auto os_name() -> const char* {
@@ -211,6 +219,59 @@ auto get_mixed_pool() -> const std::vector<double>& {
   return pool;
 }
 
+// Uniformly distributed finite bit patterns of both signs. std::mt19937_64 is
+// used directly because its output, unlike that of distributions and
+// std::shuffle, is fully specified by the standard and identical everywhere.
+auto get_random_pool() -> const std::vector<double>& {
+  static const std::vector<double> pool = [] {
+    std::vector<double> v;
+    v.reserve(num_random_doubles);
+    std::mt19937_64 gen(std::mt19937_64::default_seed);
+    while (v.size() < num_random_doubles) {
+      uint64_t bits = gen();
+      if (((bits >> 52) & 0x7ff) == 0x7ff) continue;  // Skip inf and NaN.
+      double d = 0;
+      memcpy(&d, &bits, sizeof(d));
+      v.push_back(d);
+    }
+    return v;
+  }();
+  return pool;
+}
+
+// All coordinates from canada.json in file order, including duplicates.
+auto get_canada_pool() -> const std::vector<double>& {
+  static const std::vector<double> pool = [] {
+    std::ifstream in(CANADA_JSON, std::ios::binary);
+    if (!in) {
+      fmt::print("error: cannot open {}\n", CANADA_JSON);
+      throw std::exception();
+    }
+    std::string json{std::istreambuf_iterator<char>(in), {}};
+    std::vector<double> v;
+    v.reserve(num_canada_coordinates);
+    for (size_t i = 0; i < json.size(); ++i) {
+      char c = json[i];
+      if (c == '"') {
+        i = json.find('"', i + 1);
+        if (i == std::string::npos) break;
+      } else if (c == '-' || (c >= '0' && c <= '9')) {
+        auto [value, count] = from_chars(json.c_str() + i);
+        if (count == 0) break;
+        v.push_back(value);
+        i += count - 1;
+      }
+    }
+    if (v.size() != num_canada_coordinates) {
+      fmt::print("error: expected {} numbers in {} but got {}\n",
+                 num_canada_coordinates, CANADA_JSON, v.size());
+      throw std::exception();
+    }
+    return v;
+  }();
+  return pool;
+}
+
 void run_random_digit(benchmark::State& state, dtoa_fun dtoa, int digit) {
   const double* data = get_random_digit_data(digit);
   char buffer[256];
@@ -228,8 +289,10 @@ void run_random_digit(benchmark::State& state, dtoa_fun dtoa, int digit) {
                                  benchmark::Counter::kInvert);
 }
 
-void run_mixed(benchmark::State& state, dtoa_fun dtoa) {
-  const auto& pool = get_mixed_pool();
+using pool_fun = auto (*)() -> const std::vector<double>&;
+
+void run_pool(benchmark::State& state, dtoa_fun dtoa, pool_fun get_pool) {
+  const auto& pool = get_pool();
   char buffer[256];
   for (auto _ : state) {
     for (double x : pool) {
@@ -245,7 +308,8 @@ void run_mixed(benchmark::State& state, dtoa_fun dtoa) {
                                benchmark::Counter::kInvert);
 }
 
-void register_all(bool per_digit) {
+void register_all(bool per_digit, bool random, bool canada) {
+  if (canada) get_canada_pool();  // Fail before running any benchmarks.
   for (const auto& m : methods) {
     if (per_digit) {
       for (int d = 1; d <= max_digits; ++d) {
@@ -253,7 +317,16 @@ void register_all(bool per_digit) {
         benchmark::RegisterBenchmark(name.c_str(), run_random_digit, m.dtoa, d);
       }
     }
-    benchmark::RegisterBenchmark(m.name.c_str(), run_mixed, m.dtoa);
+    benchmark::RegisterBenchmark(m.name.c_str(), run_pool, m.dtoa,
+                                 get_mixed_pool);
+    if (random) {
+      benchmark::RegisterBenchmark((m.name + "/random").c_str(), run_pool,
+                                   m.dtoa, get_random_pool);
+    }
+    if (canada) {
+      benchmark::RegisterBenchmark((m.name + "/canada").c_str(), run_pool,
+                                   m.dtoa, get_canada_pool);
+    }
   }
 }
 
@@ -317,6 +390,8 @@ register_method::register_method(const char* name, dtoa_fun dtoa) {
 
 auto main(int argc, char** argv) -> int {
   bool per_digit = true;
+  bool random = false;
+  bool canada = false;
   std::string commit_hash;
   std::string json_out;
   int out = 1;
@@ -326,6 +401,10 @@ auto main(int argc, char** argv) -> int {
       per_digit = true;
     } else if (arg == "--no-per-digit") {
       per_digit = false;
+    } else if (arg == "--random") {
+      random = true;
+    } else if (arg == "--canada") {
+      canada = true;
     } else if (arg.substr(0, 14) == "--commit-hash=") {
       commit_hash = std::string(arg.substr(14));
     } else if (arg.substr(0, 11) == "--json-out=") {
@@ -350,7 +429,7 @@ auto main(int argc, char** argv) -> int {
                            compiler_name(), suffix);
   }
 
-  register_all(per_digit);
+  register_all(per_digit, random, canada);
 
   // Google Benchmark opens --benchmark_out itself, creating the file before
   // any benchmark runs, and aborts on fatal errors. Write to a temporary file

@@ -96,7 +96,8 @@ string(REPLACE "  " " " CPU_NAME "${CPU_NAME}")
 string(REPLACE " " "-" CPU_NAME "${CPU_NAME}")
 string(TOLOWER "${CPU_NAME}" CPU_NAME)
 message("CPU_NAME: ${CPU_NAME}")
-target_compile_definitions(dtoa-benchmark PRIVATE MACHINE="${CPU_NAME}")
+target_compile_definitions(dtoa-benchmark PRIVATE MACHINE="${CPU_NAME}"
+  CANADA_JSON="${CMAKE_SOURCE_DIR}/data/canada.json")
 
 execute_process(COMMAND git rev-parse --short HEAD OUTPUT_VARIABLE COMMIT_HASH)
 string(STRIP "${COMMIT_HASH}" COMMIT_HASH)

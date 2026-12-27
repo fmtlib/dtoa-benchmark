@@ -193,12 +193,14 @@ auto get_random_digit_data(int digit) -> const double* {
         double d = 0;
         do {
           d = r();
-        } while (isnan(d) || isinf(d));
+          if (isnan(d) || isinf(d)) continue;
 
-        // Limit the number of digits.
-        char buffer[64];
-        int len = snprintf(buffer, sizeof(buffer), "%.*g", digit, d);
-        data.push_back(from_chars(buffer, size_t(len)).value);
+          // Limit the number of digits. This can round up to infinity.
+          char buffer[64];
+          int len = snprintf(buffer, sizeof(buffer), "%.*g", digit, d);
+          d = from_chars(buffer, size_t(len)).value;
+        } while (isnan(d) || isinf(d));
+        data.push_back(d);
       }
     }
     return data;
